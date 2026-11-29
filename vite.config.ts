@@ -19,7 +19,9 @@ function devLocalPortfolioPlugin(): Plugin {
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use('/__dev/local-portfolio', (_req, res) => {
-        const files = readdirSync(process.cwd()).filter((f) => f.endsWith('.portfolio'));
+        const files = readdirSync(process.cwd()).filter(
+          (f) => f.endsWith('.portfolio') || f.endsWith('.xml')
+        );
         if (files.length === 0) {
           res.statusCode = 404;
           res.end('No .portfolio file found in workspace root');

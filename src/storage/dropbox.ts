@@ -206,7 +206,12 @@ export async function listDropboxFolder(path = ''): Promise<DropboxEntry[]> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const data = (await resp.json()) as { entries: any[] };
   return data.entries
-    .filter((e) => e['.tag'] === 'folder' || (e['.tag'] === 'file' && String(e.name).endsWith('.portfolio')))
+    .filter((e) => {
+      if (e['.tag'] === 'folder') return true;
+      if (e['.tag'] !== 'file') return false;
+      const lower = String(e.name).toLowerCase();
+      return lower.endsWith('.portfolio') || lower.endsWith('.xml');
+    })
     .map((e) => ({
       tag: e['.tag'] as 'file' | 'folder',
       name: String(e.name),

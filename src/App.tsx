@@ -476,7 +476,7 @@ export function App() {
             <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-10 text-center space-y-4 mt-8">
               <h2 className="text-lg font-bold text-white">Willkommen im Portfolio Dashboard</h2>
               <p className="text-sm text-slate-400 max-w-md mx-auto">
-                Lade deine Portfolio Performance Binärdatei (.portfolio) lokal oder verbinde sie direkt mit deiner Dropbox.
+                Lade deine Portfolio Performance Datei (.xml oder .portfolio) lokal oder verbinde sie direkt mit deiner Dropbox.
               </p>
               <button
                 type="button"

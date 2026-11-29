@@ -1,5 +1,6 @@
 import { unzipSync } from 'fflate';
 import { getPClientType } from './clientProto';
+import { parsePortfolioXml } from './xmlParser';
 import type {
   Account,
   HistoricalPrice,
@@ -117,11 +118,12 @@ function unwrapPortfolioBytes(rawBytes: Uint8Array): Uint8Array {
     const entries = unzipSync(rawBytes);
     const dataEntry =
       entries['data.portfolio'] ??
-      Object.entries(entries).find(([name]) => name.endsWith('.portfolio'))?.[1] ??
+      entries['data.xml'] ??
+      Object.entries(entries).find(([name]) => name.endsWith('.portfolio') || name.endsWith('.xml'))?.[1] ??
       Object.values(entries)[0];
 
     if (!dataEntry) {
-      throw new Error('ZIP-Archiv enthält keine data.portfolio Datei.');
+      throw new Error('ZIP-Archiv enthält keine Portfolio-Performance-Datei (.portfolio oder .xml).');
     }
     return dataEntry;
   }
@@ -129,27 +131,55 @@ function unwrapPortfolioBytes(rawBytes: Uint8Array): Uint8Array {
   return rawBytes;
 }
 
+function isXmlPayload(payload: Uint8Array): boolean {
+  let offset = 0;
+  // Skip UTF-8 BOM (EF BB BF)
+  if (payload.length >= 3 && payload[0] === 0xef && payload[1] === 0xbb && payload[2] === 0xbf) {
+    offset = 3;
+  }
+  // Skip ASCII whitespace
+  while (
+    offset < payload.length &&
+    (payload[offset] === 0x20 ||
+      payload[offset] === 0x09 ||
+      payload[offset] === 0x0a ||
+      payload[offset] === 0x0d)
+  ) {
+    offset++;
+  }
+  const head = new TextDecoder('ascii').decode(payload.subarray(offset, offset + 16));
+  return head.startsWith('<?xml') || head.startsWith('<client');
+}
+
 /**
- * Parses a Portfolio Performance binary `.portfolio` file (ZIP or raw PPPBV1 payload)
- * into a clean, normalized `PortfolioClient` object.
+ * Parses a Portfolio Performance file — supports BOTH:
+ *  - Binary `.portfolio` (ZIP or raw PPPBV1 Protobuf)
+ *  - XML `.xml` (plain or ZIP-compressed, both XPath-relative and ID-based XStream formats)
+ * into a clean, normalized, deduplicated `PortfolioClient` object.
  */
 export function parsePortfolioBinary(input: ArrayBuffer | Uint8Array): PortfolioClient {
   const rawBytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const payload = unwrapPortfolioBytes(rawBytes);
 
   if (payload.length < BINARY_MAGIC.length) {
-    throw new Error('Datei ist zu kurz für ein Portfolio Performance Binärformat.');
+    throw new Error('Datei ist zu kurz für eine gültige Portfolio-Performance-Datei.');
+  }
+
+  // Auto-detect XML format (plain or ZIP-compressed XML)
+  if (isXmlPayload(payload)) {
+    const xmlText = new TextDecoder('utf-8').decode(payload);
+    return deduplicateSecurities(parsePortfolioXml(xmlText));
   }
 
   const magic = new TextDecoder('ascii').decode(payload.subarray(0, BINARY_MAGIC.length));
   if (magic !== BINARY_MAGIC) {
-    if (magic.startsWith('<?xml') || magic.startsWith('<clien')) {
+    if (magic.startsWith('PP')) {
       throw new Error(
-        'Diese Datei ist im XML-Format gespeichert. Bitte speichere sie in Portfolio Performance als Binärformat (Datei → Speichern unter → Binär).'
+        'Diese Datei scheint passwortverschlüsselt zu sein. Bitte speichere sie in Portfolio Performance unverschlüsselt (.xml oder .portfolio Binärformat).'
       );
     }
     throw new Error(
-      `Unbekannter Datei-Header "${magic}". Erwartet wurde "${BINARY_MAGIC}" (unverschlüsseltes Binärformat).`
+      `Unbekanntes Dateiformat ("${magic}"). Unterstützt werden Portfolio Performance .xml- und unverschlüsselte .portfolio-Dateien.`
     );
   }
 

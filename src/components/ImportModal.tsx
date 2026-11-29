@@ -203,7 +203,7 @@ export function ImportModal({ open, onClose, onLoadBuffer, hasLoadedData }: Impo
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".portfolio,application/octet-stream,application/zip"
+                accept=".portfolio,.xml,text/xml,application/xml,application/octet-stream,application/zip"
                 className="hidden"
                 onChange={(e) => void handleFileChange(e.target.files?.[0])}
               />
@@ -224,7 +224,7 @@ export function ImportModal({ open, onClose, onLoadBuffer, hasLoadedData }: Impo
                   <FileUp className="w-8 h-8 text-indigo-400" />
                 )}
                 <span className="text-sm font-semibold text-slate-100">
-                  {loading ? 'Datei wird geparst…' : '.portfolio Binärdatei auswählen'}
+                  {loading ? 'Datei wird geparst…' : '.xml oder .portfolio Datei auswählen'}
                 </span>
                 <span className="text-xs text-slate-400 max-w-xs">
                   Auf Android kannst du im Dateiauswahl-Dialog direkt Dropbox, Google Drive oder lokale Dateien wählen.
@@ -330,11 +330,11 @@ export function ImportModal({ open, onClose, onLoadBuffer, hasLoadedData }: Impo
                     {loadingFolder || loading ? (
                       <div className="p-6 flex items-center justify-center gap-2 text-xs text-slate-400">
                         <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
-                        {loading ? 'Lade .portfolio Datei…' : 'Lade Ordner…'}
+                        {loading ? 'Lade Portfolio-Datei…' : 'Lade Ordner…'}
                       </div>
                     ) : entries.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-400">
-                        Keine Ordner oder .portfolio Dateien in diesem Verzeichnis.
+                        Keine Ordner oder .xml / .portfolio Dateien in diesem Verzeichnis.
                       </div>
                     ) : (
                       entries.map((entry) => (
