@@ -147,6 +147,7 @@ export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardPr
               ccy={ccy}
               privacyMode={privacyMode}
               isClosed={showClosed}
+              sortBy={sortBy}
               expanded={expandedId === h.security.uuid}
               onToggle={() =>
                 setExpandedId((prev) => (prev === h.security.uuid ? null : h.security.uuid))
@@ -194,11 +195,83 @@ export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardPr
   );
 }
 
+function getActiveSortBadge(
+  h: SecurityHolding,
+  sortBy: SortKey,
+  ccy: string,
+  privacyMode: boolean,
+  isClosed: boolean
+): { label: string; value: string; sub?: string; toneClass: string } | null {
+  switch (sortBy) {
+    case 'xirrPct':
+      return {
+        label: 'XIRR inkl. Div.',
+        value: h.xirrPct != null ? `${formatPercent(h.xirrPct)} p.a.` : '–',
+        toneClass:
+          h.xirrPct == null
+            ? 'text-slate-400'
+            : h.xirrPct >= 0
+            ? 'text-emerald-400'
+            : 'text-rose-400',
+      };
+    case 'xirrExDivPct':
+      return {
+        label: 'XIRR exkl. Div.',
+        value: h.xirrExDivPct != null ? `${formatPercent(h.xirrExDivPct)} p.a.` : '–',
+        toneClass:
+          h.xirrExDivPct == null
+            ? 'text-slate-400'
+            : h.xirrExDivPct >= 0
+            ? 'text-emerald-400'
+            : 'text-rose-400',
+      };
+    case 'unrealizedGainPct':
+      return {
+        label: 'Rendite',
+        value: formatPercent(h.unrealizedGainPct),
+        toneClass: h.unrealizedGainPct >= 0 ? 'text-emerald-400' : 'text-rose-400',
+      };
+    case 'unrealizedGain': {
+      const g = isClosed ? h.realizedGain : h.unrealizedGain;
+      return {
+        label: isClosed ? 'Realisiert' : 'Gewinn',
+        value: formatCurrency(g, ccy, privacyMode, { signed: true }),
+        toneClass: g >= 0 ? 'text-emerald-400' : 'text-rose-400',
+      };
+    }
+    case 'dayChangePct':
+      return {
+        label: 'Heute',
+        value: h.dayChangePct != null ? formatPercent(h.dayChangePct) : '–',
+        sub:
+          h.dayChangeValue != null
+            ? formatCurrency(h.dayChangeValue, ccy, privacyMode, { signed: true, compact: true })
+            : undefined,
+        toneClass:
+          h.dayChangePct == null
+            ? 'text-slate-400'
+            : h.dayChangePct >= 0
+            ? 'text-emerald-400'
+            : 'text-rose-400',
+      };
+    case 'dividends':
+      return {
+        label: 'Dividenden',
+        value: formatCurrency(h.dividendsReceived, ccy, privacyMode),
+        toneClass: h.dividendsReceived > 0 ? 'text-emerald-400' : 'text-slate-400',
+      };
+    case 'marketValue':
+    case 'name':
+      return null;
+  }
+}
+
 function HoldingRow({
   holding: h,
   ccy,
   privacyMode,
   isClosed,
+  sortBy,
   expanded,
   onToggle,
   onOpenDetail,
@@ -207,12 +280,14 @@ function HoldingRow({
   ccy: string;
   privacyMode: boolean;
   isClosed: boolean;
+  sortBy: SortKey;
   expanded: boolean;
   onToggle: () => void;
   onOpenDetail: () => void;
 }) {
   const gain = isClosed ? h.realizedGain : h.unrealizedGain;
   const gainPos = gain >= 0;
+  const sortBadge = getActiveSortBadge(h, sortBy, ccy, privacyMode, isClosed);
 
   return (
     <div className="rounded-2xl bg-slate-900/90 border border-slate-800/80 overflow-hidden transition-colors hover:border-slate-700">
@@ -248,8 +323,9 @@ function HoldingRow({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="text-right">
+        <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+          {/* Standard Market Value / Gain block (always shown on sm+, or on mobile when no separate sort metric is active) */}
+          <div className={`text-right ${sortBadge ? 'hidden sm:block' : ''}`}>
             <div className="text-sm font-bold text-slate-100 tabular-nums">
               {isClosed
                 ? formatCurrency(h.realizedGain, ccy, privacyMode, { signed: true })
@@ -263,6 +339,30 @@ function HoldingRow({
                   )})`}
             </div>
           </div>
+
+          {/* Highlighted Active Sort Metric (displayed additionally on desktop, and prominently on mobile with market value underneath) */}
+          {sortBadge && (
+            <div className="text-right rounded-xl bg-slate-950/70 border border-slate-700/80 px-2.5 py-1 min-w-[96px] sm:min-w-[118px]">
+              <div className="text-[10px] font-medium text-slate-400 leading-tight">
+                {sortBadge.label}
+              </div>
+              <div className={`text-sm font-bold tabular-nums leading-snug ${sortBadge.toneClass}`}>
+                {sortBadge.value}
+              </div>
+              {sortBadge.sub ? (
+                <div className="text-[10px] text-slate-400 tabular-nums leading-tight">
+                  {sortBadge.sub}
+                </div>
+              ) : (
+                <div className="sm:hidden text-[10px] text-slate-400 tabular-nums leading-tight">
+                  {isClosed
+                    ? formatCurrency(h.realizedGain, ccy, privacyMode, { signed: true, compact: true })
+                    : formatCurrency(h.marketValue, ccy, privacyMode, { compact: true })}
+                </div>
+              )}
+            </div>
+          )}
+
           {expanded ? (
             <ChevronUp className="w-4 h-4 text-slate-500" />
           ) : (
