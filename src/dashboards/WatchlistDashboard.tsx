@@ -519,10 +519,17 @@ function WatchlistCard({
   return (
     <article className="rounded-2xl bg-slate-900/90 border border-slate-800/90 overflow-hidden transition-colors hover:border-slate-700">
       {/* Clickable Summary Header */}
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
         onClick={onToggle}
-        className="w-full p-3.5 sm:p-4 text-left space-y-3"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onToggle();
+          }
+        }}
+        className="w-full p-3.5 sm:p-4 text-left space-y-3 cursor-pointer"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1">
@@ -582,14 +589,21 @@ function WatchlistCard({
               )}
             </div>
 
-            <div
-              className={`w-12 h-12 rounded-2xl border flex flex-col items-center justify-center shrink-0 ${style.ring}`}
-              title="6-Säulen Gesamt-Score (0–100)"
-            >
-              <span className="text-base font-black leading-none tabular-nums">
-                {ev.compositeScore}
-              </span>
-              <span className="text-[9px] opacity-75 font-semibold mt-0.5">/ 100</span>
+            <div className="flex items-center gap-1 shrink-0">
+              <div
+                className={`w-12 h-12 rounded-2xl border flex flex-col items-center justify-center shrink-0 ${style.ring}`}
+                title="6-Säulen Gesamt-Score (0–100)"
+              >
+                <span className="text-base font-black leading-none tabular-nums">
+                  {ev.compositeScore}
+                </span>
+                <span className="text-[9px] opacity-75 font-semibold mt-0.5">/ 100</span>
+              </div>
+              <InfoTip
+                title="6-Säulen Gesamt-Score (0–100)"
+                body="Gewichteter Gesamt-Score aus Bewertung (25 %), Qualität & Moat (20 %), Technik & Timing (20 %), Wachstum (15 %), Analystenkonsens (10 %) und Risiko/Depot-Fit (10 %)."
+                tip="≥ 78: Starker Kauf · 65–77: Kauf · 50–64: Beobachten · 38–49: Vorsicht · < 38: Meiden."
+              />
             </div>
 
             {expanded ? (
@@ -603,7 +617,13 @@ function WatchlistCard({
         {/* Compact 4-Metric Preview Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
-            <div className="text-slate-500">KGV / PEG</div>
+            <div className="flex items-center gap-1 text-slate-400">
+              <span>KGV / PEG</span>
+              <InfoTip
+                title="KGV, PEG-Ratio & Rule of 40"
+                body="KGV (TTM) zeigt das Verhältnis von Kurs zu Jahresgewinn. PEG setzt das KGV ins Verhältnis zum Gewinnwachstum (< 1,0 günstig, 1,0–1,8 fair). Fehlt ein PEG, wird bei Tech/Software die Rule of 40 (Umsatzwachstum % + FCF-Marge %) angezeigt."
+              />
+            </div>
             <div className="font-semibold text-slate-200 tabular-nums mt-0.5">
               {f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
               {f?.pegRatio != null && f.pegRatio > 0 ? (
@@ -615,7 +635,14 @@ function WatchlistCard({
           </div>
 
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
-            <div className="text-slate-500">SMA 200 / RSI-14</div>
+            <div className="flex items-center gap-1 text-slate-400">
+              <span>SMA 200 / RSI-14</span>
+              <InfoTip
+                title="200-Tage-Linie & Wilder RSI-14"
+                body="Prozentualer Abstand des aktuellen Kurses zur 200-Tage-Durchschnittslinie (positiv = langfristiger Aufwärtstrend) plus 14-Tage-RSI (< 30 überverkauft, > 70 überkauft)."
+                tip="Attraktive Einstiegszonen liegen oft leicht über der SMA 200 bei RSI 32–52."
+              />
+            </div>
             <div className="font-semibold text-slate-200 tabular-nums mt-0.5">
               <span
                 className={
@@ -636,7 +663,13 @@ function WatchlistCard({
           </div>
 
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
-            <div className="text-slate-500">Momentum 12M</div>
+            <div className="flex items-center gap-1 text-slate-400">
+              <span>Momentum 12M</span>
+              <InfoTip
+                title="12-Monats-Momentum & 52W-Abstand"
+                body="Kursrendite der letzten 12 Monate sowie der aktuelle prozentuale Abstand zum 52-Wochen-Hoch (in Klammern)."
+              />
+            </div>
             <div
               className={`font-semibold tabular-nums mt-0.5 ${
                 t.ret12MPct == null
@@ -657,7 +690,13 @@ function WatchlistCard({
           </div>
 
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
-            <div className="text-slate-500">Analysten-Ziel</div>
+            <div className="flex items-center gap-1 text-slate-400">
+              <span>Analysten-Ziel</span>
+              <InfoTip
+                title="Wall-Street-Konsens (12M)"
+                body="Implizites Auf- bzw. Abwärtspotenzial zum durchschnittlichen 12-Monats-Kursziel der Analysten sowie das Konsens-Rating (Strong Buy bis Strong Sell)."
+              />
+            </div>
             <div className="font-semibold tabular-nums mt-0.5">
               {f?.targetUpsidePct != null ? (
                 <span className={f.targetUpsidePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
@@ -678,7 +717,7 @@ function WatchlistCard({
 
         {/* 1-Line CIO Executive Summary */}
         <p className="text-xs text-slate-300 leading-relaxed">{ev.executiveSummary}</p>
-      </button>
+      </div>
 
       {/* Expanded Institutional Equity Research Dossier */}
       {expanded && (

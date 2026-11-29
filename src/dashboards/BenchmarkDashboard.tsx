@@ -470,7 +470,13 @@ export function BenchmarkDashboard({
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
                   <div>
-                    <div className="text-slate-500">XIRR (p.a.)</div>
+                    <div className="inline-flex items-center gap-1 text-slate-400">
+                      <span>XIRR (p.a.)</span>
+                      <InfoTip
+                        title="XIRR (p.a.) im Benchmark-Vergleich"
+                        body="Annualisierte geldgewichtete Rendite unter Berücksichtigung deiner exakten Ein- und Auszahlungszeitpunkte. Beim Benchmark wird simuliert, als hättest du alle Cashflows exakt an denselben Tagen in den ETF investiert."
+                      />
+                    </div>
                     <div
                       className={`text-sm font-bold tabular-nums mt-0.5 ${
                         row.xirrPct == null
@@ -485,7 +491,13 @@ export function BenchmarkDashboard({
                   </div>
 
                   <div>
-                    <div className="text-slate-500">TTWROR</div>
+                    <div className="inline-flex items-center gap-1 text-slate-400">
+                      <span>TTWROR</span>
+                      <InfoTip
+                        title="TTWROR & Alpha"
+                        body="Zeitgewichtete Gesamtrendite im Zeitraum ohne Einfluss deiner Ein- und Auszahlungen. Alpha zeigt die Über- bzw. Unterrendite deines Portfolios gegenüber diesem Benchmark über den exakt gleichen Überlappungszeitraum."
+                      />
+                    </div>
                     <div
                       className={`text-sm font-bold tabular-nums mt-0.5 ${
                         row.ttwrorPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -501,15 +513,29 @@ export function BenchmarkDashboard({
                   </div>
 
                   <div>
-                    <div className="text-slate-500">TTWROR p.a.</div>
+                    <div className="inline-flex items-center gap-1 text-slate-400">
+                      <span>TTWROR p.a.</span>
+                      <InfoTip
+                        title="Annualisierter TTWROR (p.a.)"
+                        body="Auf eine durchschnittliche Jahresrendite (CAGR) umgerechnete zeitgewichtete Performance — ab Zeiträumen von 1 Jahr sinnvoll vergleichbar."
+                      />
+                    </div>
                     <div className="text-sm font-semibold text-slate-200 tabular-nums mt-0.5">
                       {formatPercent(row.ttwrorAnnualizedPct)}
                     </div>
                   </div>
 
                   <div>
-                    <div className="text-slate-500">
-                      {isPortfolio ? 'Endwert' : 'Was-wäre-wenn'}
+                    <div className="inline-flex items-center gap-1 text-slate-400">
+                      <span>{isPortfolio ? 'Endwert' : 'Was-wäre-wenn'}</span>
+                      <InfoTip
+                        title={isPortfolio ? 'Aktueller Endwert' : 'Was-wäre-wenn Simulation (€)'}
+                        body={
+                          isPortfolio
+                            ? 'Dein tatsächliches Gesamtvermögen am Ende des gewählten Zeitraums.'
+                            : 'Hypothetischer Endwert, wenn du das Startkapital und jede einzelne Ein-/Auszahlung exakt am selben Tag komplett in diesen Benchmark investiert hättest. Darunter der Euro-Vorsprung oder -Rückstand deines Depots.'
+                        }
+                      />
                     </div>
                     <div className="text-sm font-semibold text-slate-100 tabular-nums mt-0.5">
                       {row.hypotheticalEndValue != null
@@ -532,14 +558,26 @@ export function BenchmarkDashboard({
                   </div>
 
                   <div>
-                    <div className="text-slate-500">Max. Drawdown</div>
+                    <div className="inline-flex items-center gap-1 text-slate-400">
+                      <span>Max. Drawdown</span>
+                      <InfoTip
+                        title="Maximaler Drawdown"
+                        body="Größter prozentualer Rückgang von einem Zwischenhoch zum nachfolgenden Tief innerhalb des gewählten Zeitraums."
+                      />
+                    </div>
                     <div className="text-sm font-semibold text-slate-200 tabular-nums mt-0.5">
                       {formatPercent(row.maxDrawdownPct)}
                     </div>
                   </div>
 
                   <div>
-                    <div className="text-slate-500">Volatilität (p.a.)</div>
+                    <div className="inline-flex items-center gap-1 text-slate-400">
+                      <span>Volatilität (p.a.)</span>
+                      <InfoTip
+                        title="Annualisierte Volatilität (p.a.)"
+                        body="Standardabweichung der täglichen Renditen skaliert auf ein Börsenjahr (× √252). Je niedriger, desto ruhiger der Kursverlauf."
+                      />
+                    </div>
                     <div className="text-sm font-semibold text-slate-200 tabular-nums mt-0.5">
                       {formatPercent(row.volatilityPct, false)}
                     </div>
@@ -549,23 +587,40 @@ export function BenchmarkDashboard({
                 {!isPortfolio && (row.beta != null || row.upCapturePct != null) && (
                   <div className="pt-2.5 border-t border-slate-800/70 flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-slate-400 tabular-nums">
                     {row.beta != null && (
-                      <span>
+                      <span className="inline-flex items-center gap-1">
                         Beta: <strong className="text-slate-200">{row.beta.toFixed(2)}</strong>
+                        <InfoTip
+                          title="Portfolio-Beta"
+                          body="Misst, wie stark dein Depot auf Bewegungen dieses Benchmarks reagiert. Beta 0,80 = bei ±10 % Benchmark bewegt sich dein Depot im Schnitt ±8 %."
+                          formula="Cov(r_Portfolio, r_Benchmark) ÷ Var(r_Benchmark)"
+                        />
                       </span>
                     )}
                     {row.correlation != null && (
-                      <span>
+                      <span className="inline-flex items-center gap-1">
                         Korrelation: <strong className="text-slate-200">{row.correlation.toFixed(2)}</strong>
+                        <InfoTip
+                          title="Pearson-Korrelation zum Benchmark"
+                          body="Misst den statistischen Gleichlauf (−1 bis +1) zwischen deinem Portfolio und diesem Benchmark. Werte nahe 1,0 bedeuten nahezu parallele Entwicklung."
+                        />
                       </span>
                     )}
                     {row.upCapturePct != null && (
-                      <span>
+                      <span className="inline-flex items-center gap-1">
                         Up-Capture: <strong className="text-emerald-400">{row.upCapturePct.toFixed(0)} %</strong>
+                        <InfoTip
+                          title="Up-Capture Ratio"
+                          body="Zeigt, wie viel Prozent der Gewinne du an positiven Handelstagen dieses Benchmarks mitnimmst. Über 100 % bedeutet stärkere Aufwärtsbewegung als der Benchmark."
+                        />
                       </span>
                     )}
                     {row.downCapturePct != null && (
-                      <span>
+                      <span className="inline-flex items-center gap-1">
                         Down-Capture: <strong className="text-amber-300">{row.downCapturePct.toFixed(0)} %</strong>
+                        <InfoTip
+                          title="Down-Capture Ratio"
+                          body="Zeigt, wie viel Prozent der Verluste an negativen Tagen dieses Benchmarks bei dir ankommen. Unter 100 % bedeutet besseren Schutz in Abwärtsphasen."
+                        />
                       </span>
                     )}
                   </div>

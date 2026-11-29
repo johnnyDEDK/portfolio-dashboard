@@ -80,6 +80,10 @@ export function OverviewDashboard({
                 Heute {formatCurrency(perf.dayChangeValue, ccy, privacyMode, { signed: true })} (
                 {formatPercent(perf.dayChangePct)})
               </span>
+              <InfoTip
+                title="Tagesveränderung (Heute)"
+                body="Wertveränderung deiner offenen Wertpapiere gegenüber dem jeweils vorherigen verfügbaren Schlusskurs — ohne eigene Ein- oder Auszahlungen."
+              />
               <span className="text-xs text-slate-400 tabular-nums">
                 {snapshot.holdings.length} Positionen
               </span>
@@ -367,25 +371,49 @@ export function OverviewDashboard({
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
           <div className="rounded-xl bg-slate-950/60 p-3 border border-slate-800/60">
-            <div className="text-[11px] text-slate-400">Dividenden (Netto)</div>
+            <div className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+              <span>Dividenden (Netto)</span>
+              <InfoTip
+                title="Netto-Dividenden im Zeitraum"
+                body="Alle im gewählten Zeitraum gutgeschriebenen Ausschüttungen deiner Aktien und ETFs nach Abzug von Quellen- und Abgeltungssteuer."
+              />
+            </div>
             <div className="font-bold text-emerald-400 tabular-nums mt-0.5">
               {formatCurrency(perf.dividendsTotal, ccy, privacyMode)}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/60 p-3 border border-slate-800/60">
-            <div className="text-[11px] text-slate-400">Zinsen (Netto)</div>
+            <div className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+              <span>Zinsen (Netto)</span>
+              <InfoTip
+                title="Kontozinsen im Zeitraum"
+                body="Summe aller Zinsgutschriften (abzüglich Zinsbelastungen) auf deinen Verrechnungs- und Tagesgeldkonten im gewählten Zeitraum."
+              />
+            </div>
             <div className="font-bold text-sky-400 tabular-nums mt-0.5">
               {formatCurrency(perf.interestTotal, ccy, privacyMode)}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/60 p-3 border border-slate-800/60">
-            <div className="text-[11px] text-slate-400">Steuern</div>
+            <div className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+              <span>Steuern</span>
+              <InfoTip
+                title="Gezahlte Steuern im Zeitraum"
+                body="Summe aller verbuchten Abgeltungs-, Quellen- und Vorabpauschale-Steuern abzüglich Steuerrückerstattungen im gewählten Zeitraum."
+              />
+            </div>
             <div className="font-bold text-amber-400 tabular-nums mt-0.5">
               {formatCurrency(perf.taxesTotal, ccy, privacyMode)}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/60 p-3 border border-slate-800/60">
-            <div className="text-[11px] text-slate-400">Gebühren</div>
+            <div className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+              <span>Gebühren</span>
+              <InfoTip
+                title="Gebühren im Zeitraum"
+                body="Summe aller verbuchten Order-, Depot- und Kontoführungsgebühren im gewählten Zeitraum (laufende ETF-TER-Kosten werden separat unter Analyse → Sleeves & TER ausgewiesen)."
+              />
+            </div>
             <div className="font-bold text-rose-400 tabular-nums mt-0.5">
               {formatCurrency(perf.feesTotal, ccy, privacyMode)}
             </div>

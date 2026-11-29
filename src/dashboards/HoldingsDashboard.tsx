@@ -276,13 +276,26 @@ function HoldingRow({
           {!isClosed && (
             <>
               <div>
-                <div className="text-slate-500">Einstandswert (FIFO)</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>Einstandswert (FIFO)</span>
+                  <InfoTip
+                    title="Einstandswert (FIFO)"
+                    body="Anschaffungskosten deiner aktuell noch gehaltenen Stücke nach dem deutschen First-In-First-Out-Prinzip (älteste Käufe werden bei Teilverkäufen zuerst ausgebucht), inklusive anteiliger Kaufgebühren."
+                  />
+                </div>
                 <div className="font-semibold text-slate-200 tabular-nums mt-0.5">
                   {formatCurrency(h.costBasis, ccy, privacyMode)}
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">Ø Kaufkurs (FIFO)</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>Ø Kaufkurs (FIFO)</span>
+                  <InfoTip
+                    title="Durchschnittlicher Kaufkurs (FIFO)"
+                    body="Gewichteter Einstandskurs je aktuell gehaltenem Stück inkl. anteiliger Kaufgebühren."
+                    formula="FIFO-Einstandswert ÷ aktuelle Stückzahl"
+                  />
+                </div>
                 <div className="font-semibold text-slate-200 tabular-nums mt-0.5">
                   {formatCurrency(h.avgBuyPrice, ccy, false)}
                 </div>
@@ -290,7 +303,13 @@ function HoldingRow({
             </>
           )}
           <div>
-            <div className="text-slate-500">XIRR inkl. Div. (p.a.)</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>XIRR inkl. Div. (p.a.)</span>
+              <InfoTip
+                title="XIRR inkl. Dividenden (p.a.)"
+                body="Annualisierte geldgewichtete Gesamtrendite dieser Position (Interner Zinsfuß) unter Berücksichtigung aller Käufe, Verkäufe, des aktuellen Marktwerts sowie sämtlicher zugeflossener Netto-Dividenden."
+              />
+            </div>
             <div
               className={`font-semibold tabular-nums mt-0.5 ${
                 h.xirrPct == null
@@ -304,7 +323,13 @@ function HoldingRow({
             </div>
           </div>
           <div>
-            <div className="text-slate-500">XIRR exkl. Div. (p.a.)</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>XIRR exkl. Div. (p.a.)</span>
+              <InfoTip
+                title="XIRR exkl. Dividenden (p.a.)"
+                body="Reine annualisierte Kursrendite (Interner Zinsfuß) ohne Dividenden-Ausschüttungen. Die Differenz zu „XIRR inkl. Div.“ zeigt direkt den jährlichen Renditebeitrag deiner Dividenden."
+              />
+            </div>
             <div
               className={`font-semibold tabular-nums mt-0.5 ${
                 h.xirrExDivPct == null
@@ -318,7 +343,13 @@ function HoldingRow({
             </div>
           </div>
           <div>
-            <div className="text-slate-500">Realisierter G/V</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Realisierter G/V</span>
+              <InfoTip
+                title="Realisierter Gewinn / Verlust"
+                body="Bereits durch (Teil-)Verkäufe festgeschriebener Kursgewinn oder -verlust nach FIFO-Methode abzüglich Verkaufsgebühren."
+              />
+            </div>
             <div
               className={`font-semibold tabular-nums mt-0.5 ${
                 h.realizedGain >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -328,13 +359,25 @@ function HoldingRow({
             </div>
           </div>
           <div>
-            <div className="text-slate-500">Dividenden (Netto)</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Dividenden (Netto)</span>
+              <InfoTip
+                title="Erhaltene Netto-Dividenden"
+                body="Summe aller bisher für dieses Wertpapier gutgeschriebenen Ausschüttungen nach Abzug von Quellen- und Abgeltungssteuer."
+              />
+            </div>
             <div className="font-semibold text-emerald-400 tabular-nums mt-0.5">
               {formatCurrency(h.dividendsReceived, ccy, privacyMode)}
             </div>
           </div>
           <div>
-            <div className="text-slate-500">Gebühren / Steuern</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Gebühren / Steuern</span>
+              <InfoTip
+                title="Transaktionsgebühren & Steuern"
+                body="Gesamtsumme aller verbuchten Ordergebühren sowie einbehaltenen Steuern (auf Dividenden und Verkäufe) über die gesamte Historie dieser Position."
+              />
+            </div>
             <div className="font-semibold text-slate-300 tabular-nums mt-0.5">
               {formatCurrency(h.feesPaid, ccy, privacyMode)} / {formatCurrency(h.taxesPaid, ccy, privacyMode)}
             </div>

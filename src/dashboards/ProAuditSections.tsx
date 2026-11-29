@@ -110,25 +110,49 @@ export function SleevesAndAuditSection({
 
               <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-800/70 tabular-nums">
                 <div>
-                  <div className="text-slate-500">XIRR (p.a.)</div>
+                  <div className="inline-flex items-center gap-1 text-slate-400">
+                    <span>XIRR (p.a.)</span>
+                    <InfoTip
+                      title="Sleeve XIRR (p.a.)"
+                      body="Geldgewichtete Jahresrendite (Interner Zinsfuß) aller Käufe, Verkäufe und Dividenden innerhalb dieses Anlage-Topfes (inkl. geschlossener Positionen)."
+                    />
+                  </div>
                   <div className={`font-bold ${(s.xirrPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                     {formatPercent(s.xirrPct)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">TTWROR p.a.</div>
+                  <div className="inline-flex items-center gap-1 text-slate-400">
+                    <span>TTWROR p.a.</span>
+                    <InfoTip
+                      title="Sleeve TTWROR (p.a.)"
+                      body="Annualisierte zeitgewichtete Rendite dieses Anlage-Topfes — bereinigt um Ein- und Auszahlungszeitpunkte."
+                    />
+                  </div>
                   <div className={`font-bold ${(s.ttwrorPaPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                     {formatPercent(s.ttwrorPaPct)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Gesamtgewinn</div>
+                  <div className="inline-flex items-center gap-1 text-slate-400">
+                    <span>Gesamtgewinn</span>
+                    <InfoTip
+                      title="Sleeve Gesamtgewinn"
+                      body="Absoluter Euro-Erfolgsbeitrag (unrealisierte + realisierte Kursgewinne + Dividenden − Gebühren/Steuern) über die gesamte Historie dieses Topfes."
+                    />
+                  </div>
                   <div className={`font-semibold ${s.totalProfit >= 0 ? 'text-emerald-300' : 'text-rose-400'}`}>
                     {formatCurrency(s.totalProfit, ccy, privacyMode, { signed: true, compact: true })}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-500">Max. DD / Vola</div>
+                  <div className="inline-flex items-center gap-1 text-slate-400">
+                    <span>Max. DD / Vola</span>
+                    <InfoTip
+                      title="Maximaler Drawdown & Volatilität"
+                      body="Tiefster historischer Rückgang (Max. Drawdown) sowie annualisierte Schwankungsbreite (Volatilität p.a., bei Krypto auf 365 Handelstage skaliert) dieses Anlage-Topfes."
+                    />
+                  </div>
                   <div className="text-slate-300 font-semibold">
                     {formatPercent(s.maxDrawdownPct, true, 0)} / {formatPercent(s.volatilityPct, false, 0)}
                   </div>
@@ -204,14 +228,26 @@ export function SleevesAndAuditSection({
           {/* 4-Metric Scorecard Summary Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Trefferquote</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Trefferquote</span>
+                <InfoTip
+                  title="Stock-Picking Trefferquote"
+                  body="Anteil deiner Einzelaktien (gehalten ≥ 90 Tage), deren XIRR höher war als ein zeitgleicher Kauf des Referenz-Welt-ETFs."
+                />
+              </div>
               <div className="text-sm font-bold text-white tabular-nums mt-0.5">
                 {sleeves.stockPickingHitRatePct != null ? `${sleeves.stockPickingHitRatePct.toFixed(0)} %` : '–'}
               </div>
               <div className="text-[10px] text-slate-500">schlugen den Welt-ETF</div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Ø Alpha (ungewichtet)</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Ø Alpha (ungewichtet)</span>
+                <InfoTip
+                  title="Ungewichtetes Ø Alpha (p.a.)"
+                  body="Einfacher Durchschnitt der XIRR-Überrendite (Aktie minus Welt-ETF) über alle Einzelaktien — eine kleine Position zählt hier genauso viel wie eine Kernposition."
+                />
+              </div>
               <div
                 className={`text-sm font-bold tabular-nums mt-0.5 ${
                   (sleeves.stockPickingAvgAlphaPaPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -222,7 +258,14 @@ export function SleevesAndAuditSection({
               <div className="text-[10px] text-slate-500">jede Aktie gleich gewichtet</div>
             </div>
             <div className="rounded-xl bg-indigo-950/40 border border-indigo-500/40 p-3">
-              <div className="text-indigo-300">Gewichtetes Alpha</div>
+              <div className="inline-flex items-center gap-1 text-indigo-300">
+                <span>Gewichtetes Alpha</span>
+                <InfoTip
+                  title="Kapitalgewichtetes Alpha (p.a.)"
+                  body="Gewichtet das jährliche Alpha jeder Einzelaktie nach dem darin investierten Kapital — die entscheidende Kennzahl für deinen tatsächlichen Vermögenserfolg."
+                  formula="∑ (Investiert_i × Alpha_i) ÷ ∑ Investiert_i"
+                />
+              </div>
               <div
                 className={`text-sm font-bold tabular-nums mt-0.5 ${
                   (sleeves.stockPickingWeightedAlphaPaPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -233,7 +276,13 @@ export function SleevesAndAuditSection({
               <div className="text-[10px] text-slate-400">nach investiertem Kapital</div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Aktiver €-Mehrwert</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Aktiver €-Mehrwert</span>
+                <InfoTip
+                  title="Aktiver Euro-Mehrwert"
+                  body="Exakte Euro-Differenz zwischen dem Gesamtergebnis (Endwert + Verkäufe + Dividenden) deiner Einzelaktien und einem zeitgleichen, betragsgleichen Investment in den Welt-ETF."
+                />
+              </div>
               <div
                 className={`text-sm font-bold tabular-nums mt-0.5 ${
                   sleeves.stockPickingTotalActiveEuroDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -322,7 +371,13 @@ export function SleevesAndAuditSection({
 
           <div className="grid grid-cols-3 gap-2.5 text-xs">
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Ø ETF-TER</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Ø ETF-TER</span>
+                <InfoTip
+                  title="Gewichtete ETF-Kostenquote (TER)"
+                  body="Kapitalgewichteter Durchschnitt der laufenden jährlichen Verwaltungsgebühren (Total Expense Ratio) über alle deine ETFs. Darunter der Anteil bezogen auf das gesamte Wertpapierdepot."
+                />
+              </div>
               <div className="text-sm font-bold text-amber-300 tabular-nums mt-0.5">
                 {costAndHygiene.weightedEtfTerPct.toFixed(2)} % p.a.
               </div>
@@ -331,14 +386,27 @@ export function SleevesAndAuditSection({
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Kosten / Jahr</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Kosten / Jahr</span>
+                <InfoTip
+                  title="Jährliche implizite ETF-Kosten"
+                  body="Geschätzter Euro-Betrag, der pro Jahr laufend direkt aus dem Fondsvermögen deiner ETFs entnommen wird."
+                  formula="∑ (ETF-Marktwert_i × TER_i)"
+                />
+              </div>
               <div className="text-sm font-bold text-rose-400 tabular-nums mt-0.5">
                 {formatCurrency(costAndHygiene.annualHiddenCostEur, ccy, privacyMode, { decimals: 0 })}
               </div>
               <div className="text-[10px] text-slate-500">unsichtbar im Kurs</div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">15J Zinseszins-Drag</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>15J Zinseszins-Drag</span>
+                <InfoTip
+                  title="15-Jahres-Zinseszins-Effekt der TER"
+                  body="Zeigt, wie viel Endvermögen dir in 15 Jahren (bei 7 % Bruttorendite p.a.) allein durch die laufenden ETF-Verwaltungsgebühren inklusive entgangenem Zinseszins fehlt."
+                />
+              </div>
               <div className="text-sm font-bold text-amber-400 tabular-nums mt-0.5">
                 {formatCurrency(costAndHygiene.compoundedDrag15YrEur, ccy, privacyMode, { compact: true, decimals: 0 })}
               </div>
@@ -582,19 +650,37 @@ export function TaxCockpitSection({
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-            <div className="text-slate-500">Dividenden (stpfl.)</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Dividenden (stpfl.)</span>
+              <InfoTip
+                title="Steuerpflichtige Dividenden YTD"
+                body="Brutto-Dividenden des laufenden Kalenderjahres nach Berücksichtigung der 30 % Teilfreistellung bei Aktien-ETFs."
+              />
+            </div>
             <div className="font-bold text-slate-100 tabular-nums mt-0.5">
               {formatCurrency(tax.ytdDividendsTaxable, ccy, privacyMode)}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-            <div className="text-slate-500">Zinsen (Brutto)</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Zinsen (Brutto)</span>
+              <InfoTip
+                title="Kontozinsen YTD (Brutto)"
+                body="Im laufenden Jahr erhaltene Zinserträge auf Verrechnungs- und Tagesgeldkonten vor Abgeltungssteuer."
+              />
+            </div>
             <div className="font-bold text-slate-100 tabular-nums mt-0.5">
               {formatCurrency(tax.ytdInterestGross, ccy, privacyMode)}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-            <div className="text-slate-500">Aktien-Topf YTD</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Aktien-Topf YTD</span>
+              <InfoTip
+                title="Realisierte Aktiengewinne / -verluste YTD"
+                body="Saldo aller im laufenden Jahr nach FIFO realisierten Gewinne und Verluste aus Einzelaktien. Verluste hier dürfen steuerlich nur mit Aktiengewinnen verrechnet werden."
+              />
+            </div>
             <div
               className={`font-bold tabular-nums mt-0.5 ${
                 tax.ytdRealizedStockNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -604,7 +690,13 @@ export function TaxCockpitSection({
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-            <div className="text-slate-500">ETF/Sonst. Topf YTD</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>ETF/Sonst. Topf YTD</span>
+              <InfoTip
+                title="ETF- & Sonstiger Verrechnungstopf YTD"
+                body="Saldo aller realisierten ETF-Gewinne/-Verluste (nach Teilfreistellung) sowie sonstiger Kapitalerträge im laufenden Jahr — voll verrechenbar mit Dividenden und Zinsen."
+              />
+            </div>
             <div
               className={`font-bold tabular-nums mt-0.5 ${
                 tax.ytdRealizedOtherNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
@@ -739,13 +831,25 @@ export function TaxCockpitSection({
 
           <div className="grid grid-cols-2 gap-2.5 text-xs">
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Hebbarer Aktien-Verlust</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Hebbarer Aktien-Verlust</span>
+                <InfoTip
+                  title="Hebbarer Aktien-Verlusttopf"
+                  body="Summe der unrealisierten Buchverluste (> 50 €) in offenen Einzelaktien. Durch Realisierung können diese mit realisierten Aktiengewinnen steuermindernd verrechnet werden."
+                />
+              </div>
               <div className="font-bold text-rose-400 tabular-nums mt-0.5">
                 −{formatCurrency(tax.totalHarvestableStockLoss, ccy, privacyMode)}
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Hebbarer ETF-Verlust</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Hebbarer ETF-Verlust</span>
+                <InfoTip
+                  title="Hebbarer ETF- / Sonstiger Verlusttopf"
+                  body="Summe der unrealisierten Buchverluste (> 50 €) in offenen ETFs/Fonds — steuerlich flexibel verrechenbar mit ETF-Gewinnen, Dividenden und Zinsen."
+                />
+              </div>
               <div className="font-bold text-amber-400 tabular-nums mt-0.5">
                 −{formatCurrency(tax.totalHarvestableOtherLoss, ccy, privacyMode)}
               </div>
@@ -786,9 +890,9 @@ export function TaxCockpitSection({
               Vorabpauschale (Januar-Liquiditätscheck)
             </h3>
             <InfoTip
-              title="ETF-Vorabpauschale (BMF Basiszins)"
-              body="Jeden Januar ziehen deutsche Broker die Steuer auf die Vorabpauschale thesaurierender ETFs direkt vom Verrechnungskonto ein. Diese Schätzung nutzt den Basiszins (2,53 %), 30 % ETF-Teilfreistellung, zieht bereits erhaltene Ausschüttungen ab und zeigt dir den ungefähren Liquiditätsbedarf je Depot."
-              formula="Steuer ≈ max(0, min(Startwert × Basiszins × 0,7; Jahresgewinn) − Ausschüttungen) × 0,7 × 26,375 %"
+              title="ETF-Vorabpauschale (§ 18 InvStG · BMF Basiszins)"
+              body={`Jeden Januar ziehen deutsche Broker die Steuer auf die Vorabpauschale für das Vorjahr ein. Diese Schätzung nutzt den offiziellen BMF-Basiszins (${tax.basiszinsPct.toFixed(2).replace('.', ',')} %), berücksichtigt die jeweilige Fonds-Teilfreistellung (z. B. 30 % Aktien-ETF, 15 % Mischfonds), zieht Ausschüttungen ab und deckelt korrekt auf den tatsächlichen Wertzuwachs.`}
+              formula="Steuer ≈ max(0, min(max(0, Startwert × Basiszins × 0,7 − Ausschüttungen); Wertzuwachs)) × (1 − TFS) × 26,375 %"
             />
           </div>
 
@@ -869,22 +973,38 @@ export function RiskParityAndVarBlock({
             value={rv.monthlyVar95Eur != null ? formatCurrency(rv.monthlyVar95Eur, ccy, privacyMode, { compact: true }) : '–'}
             subValue={rv.monthlyVar95Pct != null ? `${formatPercent(rv.monthlyVar95Pct, true, 1)} (1-in-20 Monat)` : undefined}
             tone="negative"
+            info={{
+              title: 'Historischer Monats-VaR (95 %)',
+              body: '5-%-Quantil deiner historischen Monatsrenditen übertragen auf dein aktuelles Gesamtvermögen. In 95 % der Monate blieb der Verlust geringer; im Schnitt in 1 von 20 Monaten fiel er stärker aus.',
+            }}
           />
           <KpiCard
             label="Expected Shortfall (CVaR)"
             value={rv.monthlyCvar95Eur != null ? formatCurrency(rv.monthlyCvar95Eur, ccy, privacyMode, { compact: true }) : '–'}
             subValue={rv.monthlyCvar95Pct != null ? `Ø schlechteste 5 %: ${formatPercent(rv.monthlyCvar95Pct, true, 1)}` : undefined}
             tone="negative"
+            info={{
+              title: 'Expected Shortfall / Conditional VaR (95 %)',
+              body: 'Durchschnittlicher Verlust in den schlimmsten 5 % aller historischen Monate. Aussagekräftiger als der reine VaR, weil er das wahre Ausmaß von Extrem-Monaten (Fat Tails) misst.',
+            }}
           />
           <KpiCard
             label="Tages-VaR (95 %)"
             value={rv.dailyVar95Eur != null ? formatCurrency(rv.dailyVar95Eur, ccy, privacyMode, { compact: true }) : '–'}
             subValue={rv.dailyVar95Pct != null ? `${formatPercent(rv.dailyVar95Pct, true, 2)} an schlechten Tagen` : undefined}
+            info={{
+              title: 'Historischer Tages-VaR (95 %)',
+              body: 'Tagesverlust, der historisch nur an etwa 1 von 20 Handelstagen (≈ 1× im Monat) überschritten wurde — skaliert auf dein heutiges Depotvolumen.',
+            }}
           />
           <KpiCard
             label="Tages-VaR (99 %)"
             value={rv.dailyVar99Eur != null ? formatCurrency(rv.dailyVar99Eur, ccy, privacyMode, { compact: true }) : '–'}
             subValue="Extrem-Tag (1 % Tail)"
+            info={{
+              title: 'Historischer Tages-VaR (99 %)',
+              body: 'Seltener Extrem-Tag-Verlust (1-%-Quantil, ca. 2–3 Handelstage pro Jahr wie Crash- oder Schocktage) bezogen auf dein heutiges Vermögen.',
+            }}
           />
         </div>
       </section>
@@ -1142,7 +1262,14 @@ export function NetSwrCalculatorBlock({
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
         <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/35 p-3">
-          <div className="text-emerald-300/80">Netto-Rente / Monat</div>
+          <div className="inline-flex items-center gap-1 text-emerald-300/80">
+            <span>Netto-Rente / Monat</span>
+            <InfoTip
+              title="Monatliche Netto-Entnahme"
+              body="Nachhaltige monatliche Auszahlung aus deinem Kapital bei gewählter Entnahmerate (SWR) nach Abzug der deutschen Abgeltungssteuer auf den anteiligen Gewinn."
+              formula="(Kapital × SWR ÷ 12) × (1 − effektive Entnahmesteuer)"
+            />
+          </div>
           <div className="text-base font-extrabold text-white tabular-nums mt-0.5">
             {formatCurrency(netMonthly, ccy, privacyMode, { decimals: 0 })}
           </div>
@@ -1152,7 +1279,13 @@ export function NetSwrCalculatorBlock({
           </div>
         </div>
         <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-          <div className="text-slate-400">FI-Deckungsgrad</div>
+          <div className="inline-flex items-center gap-1 text-slate-400">
+            <span>FI-Deckungsgrad</span>
+            <InfoTip
+              title="Financial Independence Deckungsgrad"
+              body="Prozentualer Anteil deines monatlichen Wunsch-Nettoeinkommens, der bereits dauerhaft aus deinem Depot gedeckt werden könnte. Ab 100 % ist finanzielle Freiheit erreicht."
+            />
+          </div>
           <div
             className={`text-base font-bold tabular-nums mt-0.5 ${
               fiCoveragePct >= 100 ? 'text-emerald-400' : 'text-indigo-300'
@@ -1165,14 +1298,27 @@ export function NetSwrCalculatorBlock({
           </div>
         </div>
         <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-          <div className="text-slate-400">Benötigtes FI-Kapital</div>
+          <div className="inline-flex items-center gap-1 text-slate-400">
+            <span>Benötigtes FI-Kapital</span>
+            <InfoTip
+              title="Zielkapital für Finanzielle Freiheit"
+              body="Gesamtvermögen, das bei gewählter Entnahmerate (SWR) und deinem effektiven Steuersatz notwendig ist, um dein monatliches Wunsch-Netto dauerhaft zu finanzieren."
+              formula="(Wunsch-Netto × 12) ÷ (SWR × (1 − effektive Steuer))"
+            />
+          </div>
           <div className="text-base font-bold text-slate-100 tabular-nums mt-0.5">
             {formatCurrency(requiredCapitalForFi, ccy, privacyMode, { compact: true })}
           </div>
           <div className="text-[11px] text-slate-500">für {formatCurrency(monthlyNeed, ccy, privacyMode, { decimals: 0 })}/M netto</div>
         </div>
         <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-          <div className="text-slate-400">Lücke bis FI</div>
+          <div className="inline-flex items-center gap-1 text-slate-400">
+            <span>Lücke bis FI</span>
+            <InfoTip
+              title="Kapitallücke bis zur Finanziellen Freiheit"
+              body="Differenz zwischen benötigtem FI-Kapital und dem aktuell gewählten Basisvermögen (Heute oder P50-Prognose)."
+            />
+          </div>
           <div className="text-base font-bold text-amber-300 tabular-nums mt-0.5">
             {capital >= requiredCapitalForFi
               ? '0 €'

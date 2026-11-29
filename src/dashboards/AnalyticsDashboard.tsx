@@ -417,19 +417,37 @@ function RiskSection({
 
           <div className="grid grid-cols-3 gap-2.5 text-xs">
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Schlechteste {currentRolling.windowYears}J</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Schlechteste {currentRolling.windowYears}J</span>
+                <InfoTip
+                  title={`Schlechtester ${currentRolling.windowYears}-Jahres-Zeitraum`}
+                  body={`Niedrigste annualisierte TTWROR-Rendite (p.a.), die ein Anleger über irgendein rollierendes ${currentRolling.windowYears}-Jahres-Fenster in deiner Historie erzielt hätte.`}
+                />
+              </div>
               <div className={`text-sm font-bold tabular-nums mt-0.5 ${currentRolling.minPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                 {formatPercent(currentRolling.minPct)} p.a.
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Median {currentRolling.windowYears}J</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Median {currentRolling.windowYears}J</span>
+                <InfoTip
+                  title={`Typische (Median) ${currentRolling.windowYears}J-Rendite`}
+                  body={`Der mittlere Wert aller rollierenden ${currentRolling.windowYears}-Jahres-Renditen — deutlich robuster gegen Ausreißer als ein einfacher Durchschnitt.`}
+                />
+              </div>
               <div className="text-sm font-bold text-indigo-300 tabular-nums mt-0.5">
                 {formatPercent(currentRolling.medianPct)} p.a.
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Beste {currentRolling.windowYears}J</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Beste {currentRolling.windowYears}J</span>
+                <InfoTip
+                  title={`Bester ${currentRolling.windowYears}-Jahres-Zeitraum`}
+                  body={`Höchste annualisierte TTWROR-Rendite (p.a.) über ein rollierendes ${currentRolling.windowYears}-Jahres-Fenster in deiner Historie.`}
+                />
+              </div>
               <div className="text-sm font-bold text-emerald-400 tabular-nums mt-0.5">
                 {formatPercent(currentRolling.maxPct)} p.a.
               </div>
@@ -511,25 +529,49 @@ function CashAndTaxSection({
             <div className="font-bold text-indigo-300 text-sm">Nur Wertpapiere (ohne Cash)</div>
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <div>
-                <div className="text-slate-500">TTWROR Gesamt</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>TTWROR Gesamt</span>
+                  <InfoTip
+                    title="Reiner Wertpapier-TTWROR"
+                    body="Kumulierte zeitgewichtete Rendite ausschließlich deiner investierten Wertpapiere (ohne Cash-Konten)."
+                  />
+                </div>
                 <div className="text-base font-bold text-emerald-400 tabular-nums">
                   {formatPercent(ct.securitiesOnlyTtwrorPct)}
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">TTWROR p.a.</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>TTWROR p.a.</span>
+                  <InfoTip
+                    title="Wertpapier-TTWROR (p.a.)"
+                    body="Annualisierte zeitgewichtete Jahresrendite deiner Wertpapiere ohne Verwässerung durch Bargeldbestände."
+                  />
+                </div>
                 <div className="text-base font-bold text-white tabular-nums">
                   {formatPercent(ct.securitiesOnlyTtwrorPaPct)}
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">XIRR (p.a.)</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>XIRR (p.a.)</span>
+                  <InfoTip
+                    title="Wertpapier-XIRR (p.a.)"
+                    body="Geldgewichtete Jahresrendite aller Käufe, Verkäufe und Dividenden deiner Wertpapiere."
+                  />
+                </div>
                 <div className="text-sm font-bold text-emerald-400 tabular-nums">
                   {formatPercent(ct.securitiesOnlyXirrPct)}
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">Max. Drawdown</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>Max. Drawdown</span>
+                  <InfoTip
+                    title="Wertpapier Max. Drawdown"
+                    body="Größter historischer Rückgang deiner reinen Wertpapiere — ohne abfedernden Cash-Puffer."
+                  />
+                </div>
                 <div className="text-sm font-bold text-rose-400 tabular-nums">
                   {formatPercent(ct.securitiesOnlyMaxDrawdownPct)}
                 </div>
@@ -541,19 +583,38 @@ function CashAndTaxSection({
             <div className="font-bold text-slate-200 text-sm">Gesamtportfolio (inkl. Cash)</div>
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <div>
-                <div className="text-slate-500">TTWROR Gesamt</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>TTWROR Gesamt</span>
+                  <InfoTip
+                    title="Gesamtportfolio TTWROR"
+                    body="Kumulierte zeitgewichtete Rendite deines gesamten Vermögens inklusive aller Cash- und Tagesgeldkonten."
+                  />
+                </div>
                 <div className="text-base font-bold text-emerald-400 tabular-nums">
                   {formatPercent(ct.totalTtwrorPct)}
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">TTWROR p.a.</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>TTWROR p.a.</span>
+                  <InfoTip
+                    title="Gesamtportfolio TTWROR (p.a.)"
+                    body="Annualisierte Jahresrendite deines Gesamtvermögens inklusive Cash."
+                  />
+                </div>
                 <div className="text-base font-bold text-white tabular-nums">
                   {formatPercent(ct.totalTtwrorPaPct)}
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">Cash-Drag (p.a.)</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>Cash-Drag (p.a.)</span>
+                  <InfoTip
+                    title="Jährlicher Cash-Drag"
+                    body="Renditedifferenz pro Jahr zwischen Gesamtportfolio und reinen Wertpapieren. Ein negativer Wert zeigt die jährliche Rendite-Bremse durch uninvestiertes Cash."
+                    formula="TTWROR p.a. (Gesamt) − TTWROR p.a. (Nur Wertpapiere)"
+                  />
+                </div>
                 <div
                   className={`text-sm font-bold tabular-nums ${
                     (ct.cashDragPaPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-amber-400'
@@ -563,7 +624,13 @@ function CashAndTaxSection({
                 </div>
               </div>
               <div>
-                <div className="text-slate-500">Drawdown-Puffer</div>
+                <div className="inline-flex items-center gap-1 text-slate-400">
+                  <span>Drawdown-Puffer</span>
+                  <InfoTip
+                    title="Drawdown-Puffer durch Cash"
+                    body="Zeigt um wie viele Prozentpunkte dein Cash-Bestand den tiefsten Crash im Vergleich zum reinen Wertpapierdepot abgemildert hat."
+                  />
+                </div>
                 <div className="text-sm font-bold text-sky-400 tabular-nums">
                   {ct.drawdownCushionPct >= 0
                     ? `${ct.drawdownCushionPct.toFixed(2)} % abgefedert`
@@ -699,7 +766,13 @@ function CashAndTaxSection({
 
           <div className="grid grid-cols-2 gap-3 pt-1">
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-[11px] text-slate-500">Latente Steuerlast</div>
+              <div className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                <span>Latente Steuerlast</span>
+                <InfoTip
+                  title="Geschätzte latente Abgeltungssteuer"
+                  body="Steuerbetrag (26,375 % inkl. Soli, nach gewähltem Freibetrag und optionaler 30 % ETF-Teilfreistellung), der bei einem sofortigen Komplettverkauf aller offenen Buchgewinne fällig würde."
+                />
+              </div>
               <div className="text-base font-bold text-amber-400 tabular-nums mt-0.5">
                 −{formatCurrency(estimatedTax, ccy, privacyMode)}
               </div>
@@ -709,7 +782,14 @@ function CashAndTaxSection({
               </div>
             </div>
             <div className="rounded-xl bg-emerald-950/30 border border-emerald-500/30 p-3">
-              <div className="text-[11px] text-emerald-300/80">Echtes Netto-Vermögen</div>
+              <div className="inline-flex items-center gap-1 text-[11px] text-emerald-300/80">
+                <span>Echtes Netto-Vermögen</span>
+                <InfoTip
+                  title="Netto-Liquidationswert"
+                  body="Dein frei verfügbares Vermögen nach Abzug der geschätzten latenten Steuerlast auf offene Buchgewinne."
+                  formula="Gesamtvermögen − latente Steuerlast"
+                />
+              </div>
               <div className="text-base font-bold text-white tabular-nums mt-0.5">
                 {formatCurrency(netLiquidationValue, ccy, privacyMode)}
               </div>
@@ -735,7 +815,13 @@ function CashAndTaxSection({
           </p>
           <div className="grid grid-cols-3 gap-2.5 pt-1 text-xs">
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Nominal TTWROR</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Nominal TTWROR</span>
+                <InfoTip
+                  title="Nominale TTWROR-Rendite"
+                  body="Unbereinigte Gesamt- und Jahresrendite in Euro vor Berücksichtigung der Geldentwertung."
+                />
+              </div>
               <div className="text-sm font-bold text-slate-200 tabular-nums mt-0.5">
                 {formatPercent(ct.totalTtwrorPct)}
               </div>
@@ -744,14 +830,26 @@ function CashAndTaxSection({
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Kum. Inflation</div>
+              <div className="inline-flex items-center gap-1 text-slate-400">
+                <span>Kum. Inflation</span>
+                <InfoTip
+                  title="Kumulierte deutsche Inflation"
+                  body="Anstieg des deutschen Verbraucherpreisindex (Destatis VPI) über deine exakte Depot-Laufzeit."
+                />
+              </div>
               <div className="text-sm font-bold text-amber-400 tabular-nums mt-0.5">
                 +{ct.cumulativeInflationPct.toFixed(1)} %
               </div>
               <div className="text-[11px] text-slate-500">Kaufkraftverlust</div>
             </div>
             <div className="rounded-xl bg-indigo-950/35 border border-indigo-500/35 p-3">
-              <div className="text-indigo-300">Reale Rendite</div>
+              <div className="inline-flex items-center gap-1 text-indigo-300">
+                <span>Reale Rendite</span>
+                <InfoTip
+                  title="Inflationsbereinigte Kaufkraftrendite"
+                  body="Dein tatsächlicher realer Vermögenszuwachs nach Inflation — gesamt und als jährliche Realrendite (CAGR real)."
+                />
+              </div>
               <div className="text-sm font-bold text-emerald-400 tabular-nums mt-0.5">
                 {formatPercent(ct.realTtwrorPct)}
               </div>
@@ -916,7 +1014,7 @@ function AttributionSection({
                 </h3>
                 <InfoTip
                   title="Korrelationsmatrix (Diversifikations-Check)"
-                  body="Misst den paarweisen Gleichlauf (Pearson-Korrelation von −1 bis +1) der täglichen Renditen deiner 10 größten Positionen über das letzte Jahr. Rot (> 0,70) bedeutet starker Gleichlauf; Grün (< 0,35) zeigt echte Diversifikation."
+                  body="Misst den paarweisen Gleichlauf (Pearson-Korrelation von −1 bis +1) der wöchentlichen Log-Renditen deiner 10 größten Positionen über das letzte Jahr (vermeidet Zeitzonen-Verzerrungen zwischen US- und EU-Börsen). Rot (> 0,70) bedeutet starker Gleichlauf; Grün (< 0,35) zeigt echte Diversifikation."
                   tip="Eine durchschnittliche Korrelation unter 0,50 deutet auf gut diversifizierte Renditetreiber hin."
                 />
               </div>
@@ -1223,7 +1321,13 @@ function ForecastAndStressSection({
         {/* Projection KPIs */}
         <div className="grid grid-cols-3 gap-2.5 text-xs">
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-            <div className="text-slate-500">Pessimistisch (P10)</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Pessimistisch (P10)</span>
+              <InfoTip
+                title="10. Perzentil (Pessimistisch)"
+                body="In 90 % der 400 simulierten Börsenszenarien endet dein Vermögen ÜBER diesem Wert — nur in den schlechtesten 10 % darunter."
+              />
+            </div>
             <div className="text-sm sm:text-base font-bold text-amber-300 tabular-nums mt-0.5">
               {formatCurrency(mc.finalP10, ccy, privacyMode, { compact: true })}
             </div>
@@ -1232,7 +1336,13 @@ function ForecastAndStressSection({
             </div>
           </div>
           <div className="rounded-xl bg-indigo-950/40 border border-indigo-500/40 p-3">
-            <div className="text-indigo-300">Median (P50)</div>
+            <div className="inline-flex items-center gap-1 text-indigo-300">
+              <span>Median (P50)</span>
+              <InfoTip
+                title="50. Perzentil (Median-Erwartung)"
+                body="Der mittlere Verlauf der 400 Simulationen (die Hälfte läuft besser, die Hälfte schlechter) bei deiner gewählten jährlichen geometrischen Zielrendite (CAGR) und Volatilität."
+              />
+            </div>
             <div className="text-sm sm:text-base font-bold text-white tabular-nums mt-0.5">
               {formatCurrency(mc.finalP50, ccy, privacyMode, { compact: true })}
             </div>
@@ -1241,7 +1351,13 @@ function ForecastAndStressSection({
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-            <div className="text-slate-500">Optimistisch (P90)</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Optimistisch (P90)</span>
+              <InfoTip
+                title="90. Perzentil (Optimistisch)"
+                body="Nur die besten 10 % der simulierten Marktverläufe erreichen oder übertreffen diesen Endwert."
+              />
+            </div>
             <div className="text-sm sm:text-base font-bold text-emerald-400 tabular-nums mt-0.5">
               {formatCurrency(mc.finalP90, ccy, privacyMode, { compact: true })}
             </div>
@@ -1367,7 +1483,13 @@ function ForecastAndStressSection({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div className="rounded-xl bg-rose-950/30 border border-rose-500/30 p-3">
-            <div className="text-rose-300/80">Buchverlust</div>
+            <div className="inline-flex items-center gap-1 text-rose-300/80">
+              <span>Buchverlust</span>
+              <InfoTip
+                title="Simulierter Buchverlust (€)"
+                body="Absoluter Wertverlust deiner Wertpapiere bei dem gewählten Markt-Schock multipliziert mit deinem Depot-Beta."
+              />
+            </div>
             <div className="text-base font-bold text-rose-400 tabular-nums mt-0.5">
               {formatCurrency(shockedLossEur, ccy, privacyMode, { signed: true })}
             </div>
@@ -1376,7 +1498,13 @@ function ForecastAndStressSection({
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-            <div className="text-slate-400">Neues Gesamtvermögen</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Neues Gesamtvermögen</span>
+              <InfoTip
+                title="Verbleibendes Gesamtvermögen"
+                body="Wert deiner geschockten Wertpapiere zuzüglich deines unveränderten Cash-Bestands sowie der resultierende Gesamt-Drawdown."
+              />
+            </div>
             <div className="text-base font-bold text-white tabular-nums mt-0.5">
               {formatCurrency(shockedTotal, ccy, privacyMode)}
             </div>
@@ -1385,14 +1513,26 @@ function ForecastAndStressSection({
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-            <div className="text-slate-400">Cash-Puffer Wirkung</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Cash-Puffer Wirkung</span>
+              <InfoTip
+                title="Abfederung durch Cash"
+                body="Um wie viele Prozentpunkte dein Cash-Anteil den prozentualen Gesamtverlust im Vergleich zum reinen Wertpapier-Einbruch reduziert."
+              />
+            </div>
             <div className="text-base font-bold text-sky-400 tabular-nums mt-0.5">
               +{(Math.abs(equityShockPct) - Math.abs(shockedTotalDropPct)).toFixed(1)} %
             </div>
             <div className="text-[11px] text-slate-500">weniger Gesamtverlust</div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-            <div className="text-slate-400">Dry Powder nach Crash</div>
+            <div className="inline-flex items-center gap-1 text-slate-400">
+              <span>Dry Powder nach Crash</span>
+              <InfoTip
+                title="Dry Powder (Nachkauf-Liquidität)"
+                body="Dein neuer Cash-Anteil am Gesamtvermögen nach dem Crash — so viel Liquidität steht dir für antizyklische Nachkäufe zu Tiefstkursen bereit."
+              />
+            </div>
             <div className="text-base font-bold text-emerald-400 tabular-nums mt-0.5">
               {postCrashCashPct.toFixed(1)} % Cash
             </div>

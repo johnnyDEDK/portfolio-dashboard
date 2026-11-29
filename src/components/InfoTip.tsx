@@ -40,7 +40,7 @@ export function InfoTip({ title, body, formula, tip, className = '' }: InfoTipPr
           e.stopPropagation();
           setOpen(true);
         }}
-        className={`inline-flex items-center justify-center rounded-full p-1 -m-1 text-slate-500 hover:text-indigo-300 hover:bg-slate-800/80 transition-colors shrink-0 ${className}`}
+        className={`inline-flex items-center justify-center rounded-full p-1 -m-1 text-slate-400 hover:text-indigo-300 hover:bg-slate-800/80 transition-colors shrink-0 ${className}`}
         aria-label={`Info: ${title}`}
         title={title}
       >
