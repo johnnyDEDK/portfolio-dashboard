@@ -1,0 +1,345 @@
+import { useMemo } from 'react';
+import {
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Scatter,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { X } from 'lucide-react';
+import type { PortfolioSnapshot, SecurityHolding, TransactionType } from '../domain/types';
+import {
+  formatCurrency,
+  formatPercent,
+  formatShares,
+  formatShortDate,
+} from './Formatters';
+
+interface SecurityDetailModalProps {
+  holding: SecurityHolding | null;
+  snapshot: PortfolioSnapshot;
+  privacyMode: boolean;
+  onClose: () => void;
+}
+
+const TX_LABELS: Record<TransactionType, string> = {
+  PURCHASE: 'Kauf',
+  SALE: 'Verkauf',
+  INBOUND_DELIVERY: 'Einlieferung',
+  OUTBOUND_DELIVERY: 'Auslieferung',
+  SECURITY_TRANSFER: 'Umbuchung',
+  CASH_TRANSFER: 'Umbuchung',
+  DEPOSIT: 'Einlage',
+  REMOVAL: 'Entnahme',
+  DIVIDEND: 'Dividende',
+  INTEREST: 'Zinsen',
+  INTEREST_CHARGE: 'Zinsbelastung',
+  TAX: 'Steuer',
+  TAX_REFUND: 'Steuerrück.',
+  FEE: 'Gebühr',
+  FEE_REFUND: 'Gebührenerst.',
+};
+
+interface PriceChartRow {
+  date: string;
+  close: number;
+  buyPrice?: number;
+  sellPrice?: number;
+}
+
+export function SecurityDetailModal({
+  holding,
+  snapshot,
+  privacyMode,
+  onClose,
+}: SecurityDetailModalProps) {
+  const secTxs = useMemo(() => {
+    if (!holding) return [];
+    return snapshot.client.transactions
+      .filter((t) => t.securityUuid === holding.security.uuid)
+      .sort((a, b) => b.timestamp - a.timestamp);
+  }, [holding, snapshot.client.transactions]);
+
+  const chartData = useMemo((): PriceChartRow[] => {
+    if (!holding) return [];
+    const prices = holding.security.prices;
+    if (prices.length === 0) return [];
+
+    // Find buy & sell dates/implied prices
+    const buyByDate = new Map<string, number>();
+    const sellByDate = new Map<string, number>();
+    let firstTxDate = prices[0].date;
+
+    for (const tx of secTxs) {
+      if (tx.date < firstTxDate) firstTxDate = tx.date;
+      if ((tx.type === 'PURCHASE' || tx.type === 'INBOUND_DELIVERY') && tx.shares > 0) {
+        buyByDate.set(tx.date, tx.amount / tx.shares);
+      } else if ((tx.type === 'SALE' || tx.type === 'OUTBOUND_DELIVERY') && tx.shares > 0) {
+        sellByDate.set(tx.date, tx.amount / tx.shares);
+      }
+    }
+
+    // Filter price series from ~30 days before earliest transaction (if transactions exist)
+    const earliestTx = secTxs.length > 0 ? secTxs[secTxs.length - 1].date : prices[0].date;
+    const filtered = prices.filter((p) => p.date >= earliestTx || p.date >= prices[Math.max(0, prices.length - 260)].date);
+    const source = filtered.length >= 20 ? filtered : prices;
+
+    // Downsample while ALWAYS preserving exact buy/sell dates
+    const step = Math.max(1, Math.floor(source.length / 240));
+    const rows: PriceChartRow[] = [];
+    const seenDates = new Set<string>();
+
+    for (let i = 0; i < source.length; i++) {
+      const p = source[i];
+      const hasBuy = buyByDate.has(p.date);
+      const hasSell = sellByDate.has(p.date);
+      if (i % step === 0 || i === source.length - 1 || hasBuy || hasSell) {
+        seenDates.add(p.date);
+        rows.push({
+          date: p.date,
+          close: Number(p.close.toFixed(4)),
+          buyPrice: hasBuy ? Number(p.close.toFixed(4)) : undefined,
+          sellPrice: hasSell ? Number(p.close.toFixed(4)) : undefined,
+        });
+      }
+    }
+
+    // Attach buy/sell markers whose date fell on a weekend/holiday to nearest next trading day
+    const attachNearest = (map: Map<string, number>, key: 'buyPrice' | 'sellPrice') => {
+      for (const [txDate] of map.entries()) {
+        if (seenDates.has(txDate)) continue;
+        const target = rows.find((r) => r.date >= txDate) ?? rows[rows.length - 1];
+        if (target) target[key] = target.close;
+      }
+    };
+    attachNearest(buyByDate, 'buyPrice');
+    attachNearest(sellByDate, 'sellPrice');
+
+    return rows;
+  }, [holding, secTxs]);
+
+  if (!holding) return null;
+  const ccy = snapshot.baseCurrency;
+  const isOpen = holding.shares > 1e-6;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-800">
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-white truncate">{holding.security.name}</h2>
+            <p className="text-xs text-slate-400 font-mono truncate">
+              {[holding.security.isin, holding.security.wkn, holding.security.tickerSymbol]
+                .filter(Boolean)
+                .join(' · ') || holding.security.currencyCode}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+            aria-label="Schließen"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Scrollable body */}
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+          {/* KPI strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+              <div className="text-slate-500">{isOpen ? 'Marktwert' : 'Realisierter G/V'}</div>
+              <div className="text-sm font-bold text-white tabular-nums mt-0.5">
+                {isOpen
+                  ? formatCurrency(holding.marketValue, ccy, privacyMode)
+                  : formatCurrency(holding.realizedGain, ccy, privacyMode, { signed: true })}
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+              <div className="text-slate-500">XIRR (p.a.)</div>
+              <div
+                className={`text-sm font-bold tabular-nums mt-0.5 ${
+                  holding.xirrPct == null
+                    ? 'text-slate-400'
+                    : holding.xirrPct >= 0
+                    ? 'text-emerald-400'
+                    : 'text-rose-400'
+                }`}
+              >
+                {formatPercent(holding.xirrPct)}
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+              <div className="text-slate-500">Aktueller Kurs</div>
+              <div className="text-sm font-bold text-slate-100 tabular-nums mt-0.5">
+                {formatCurrency(holding.currentPriceInBase, ccy, false)}
+              </div>
+              {isOpen && (
+                <div className="text-[11px] text-slate-500 tabular-nums">
+                  FIFO Ø {formatCurrency(holding.avgBuyPrice, ccy, false)}
+                </div>
+              )}
+            </div>
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+              <div className="text-slate-500">Dividenden</div>
+              <div className="text-sm font-bold text-emerald-400 tabular-nums mt-0.5">
+                {formatCurrency(holding.dividendsReceived, ccy, privacyMode)}
+              </div>
+            </div>
+          </div>
+
+          {/* Price Chart with Buy/Sell Markers */}
+          {chartData.length > 2 ? (
+            <section className="rounded-2xl bg-slate-950/60 border border-slate-800 p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-300">Kursverlauf &amp; Einstiegspunkte</span>
+                <div className="flex items-center gap-3 text-[11px] text-slate-400">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" /> Kauf
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-400" /> Verkauf
+                  </span>
+                  {isOpen && holding.avgBuyPrice > 0 && (
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-3 h-0.5 bg-amber-400" /> FIFO Ø
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: -6, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="secPriceGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.3} />
+                        <stop offset="100%" stopColor="#38bdf8" stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                    <XAxis
+                      dataKey="date"
+                      tickFormatter={formatShortDate}
+                      tick={{ fill: '#64748b', fontSize: 10 }}
+                      tickLine={false}
+                      axisLine={false}
+                      minTickGap={36}
+                    />
+                    <YAxis
+                      domain={['auto', 'auto']}
+                      tick={{ fill: '#64748b', fontSize: 10 }}
+                      tickLine={false}
+                      axisLine={false}
+                      width={52}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#0f172a',
+                        borderColor: '#334155',
+                        borderRadius: '0.75rem',
+                        fontSize: '12px',
+                      }}
+                      labelFormatter={(l) => formatShortDate(String(l))}
+                      formatter={(val, name) => {
+                        const label =
+                          name === 'buyPrice'
+                            ? 'Kauf-Tag'
+                            : name === 'sellPrice'
+                            ? 'Verkauf-Tag'
+                            : 'Kurs';
+                        return [formatCurrency(Number(val ?? 0), ccy, false), label];
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="close"
+                      stroke="#38bdf8"
+                      strokeWidth={2}
+                      fill="url(#secPriceGrad)"
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                    {isOpen && holding.avgBuyPrice > 0 && (
+                      <ReferenceLine
+                        y={holding.avgBuyPrice}
+                        stroke="#f59e0b"
+                        strokeDasharray="4 4"
+                        strokeWidth={1.4}
+                      />
+                    )}
+                    <Scatter
+                      dataKey="buyPrice"
+                      fill="#10b981"
+                      stroke="#022c22"
+                      strokeWidth={1.5}
+                      isAnimationActive={false}
+                    />
+                    <Scatter
+                      dataKey="sellPrice"
+                      fill="#f43f5e"
+                      stroke="#4c0519"
+                      strokeWidth={1.5}
+                      isAnimationActive={false}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          ) : (
+            <div className="rounded-2xl bg-slate-950/60 border border-slate-800 p-4 text-xs text-slate-500 text-center">
+              Keine historischen Kursdaten für dieses Wertpapier vorhanden.
+            </div>
+          )}
+
+          {/* Transaction history */}
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Buchungshistorie ({secTxs.length})
+            </h3>
+            <div className="rounded-2xl bg-slate-950/60 border border-slate-800 divide-y divide-slate-800/70 max-h-56 overflow-y-auto">
+              {secTxs.map((tx) => {
+                const isBuy = tx.type === 'PURCHASE' || tx.type === 'INBOUND_DELIVERY';
+                const isSell = tx.type === 'SALE' || tx.type === 'OUTBOUND_DELIVERY';
+                const isDiv = tx.type === 'DIVIDEND';
+                return (
+                  <div key={tx.uuid} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold shrink-0 text-[10px] ${
+                          isBuy
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : isSell
+                            ? 'bg-rose-500/15 text-rose-400'
+                            : isDiv
+                            ? 'bg-sky-500/15 text-sky-400'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {TX_LABELS[tx.type]}
+                      </span>
+                      <span className="text-slate-400 tabular-nums">{formatShortDate(tx.date)}</span>
+                      {tx.shares > 0 && (
+                        <span className="text-slate-500 tabular-nums truncate">
+                          {formatShares(tx.shares)} Stk.
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-bold text-slate-100 tabular-nums shrink-0">
+                      {formatCurrency(tx.amount, tx.currencyCode, privacyMode)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

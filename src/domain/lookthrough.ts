@@ -1,0 +1,771 @@
+import type { AccountBalance, SecurityHolding } from './types';
+
+export type AssetBucket =
+  | 'Aktien (ETFs)'
+  | 'Einzelaktien'
+  | 'Anleihen'
+  | 'Immobilien (REITs)'
+  | 'Rohstoffe'
+  | 'Krypto'
+  | 'Cash';
+
+export type RegionBucket =
+  | 'USA / Nordamerika'
+  | 'Europa'
+  | 'Schwellenländer (EM)'
+  | 'Japan'
+  | 'Pazifik / Sonstige';
+
+export type CurrencyBucket = 'EUR' | 'USD' | 'HKD / CNY' | 'GBP' | 'JPY' | 'CHF' | 'DKK / Nordics' | 'Sonstige';
+
+export type SectorBucket =
+  | 'IT & Technologie'
+  | 'Finanzen'
+  | 'Kommunikation'
+  | 'Gesundheit'
+  | 'Konsum'
+  | 'Industrie'
+  | 'Energie & Versorger'
+  | 'Immobilien'
+  | 'Rohstoffe & Sonstige';
+
+export interface SecurityLookThroughProfile {
+  source: 'isin' | 'index' | 'heuristic' | 'manual';
+  label: string; // e.g. "MSCI World Index", "Einzelaktie (USA · IT)"
+  assetClass: Partial<Record<AssetBucket, number>>; // sums to 1
+  regions: Partial<Record<RegionBucket, number>>; // sums to 1 (for equity/REIT/bond portion)
+  currencies: Partial<Record<CurrencyBucket, number>>; // sums to 1
+  sectors: Partial<Record<SectorBucket, number>>; // sums to 1 (for equity/REIT portion)
+  /** Approximate weights (0..1) of major individual mega-cap stocks inside this ETF (or 1.0 if this IS the stock) */
+  topStocks?: Record<string, number>;
+}
+
+export interface LookThroughOverride {
+  assetBucket: AssetBucket;
+  regionBucket: RegionBucket;
+  currencyBucket: CurrencyBucket;
+  sectorBucket: SectorBucket;
+}
+
+export interface ExposureSlice {
+  name: string;
+  value: number;
+  pct: number;
+  color: string;
+}
+
+export interface OverlapItem {
+  company: string;
+  directValue: number;
+  indirectValue: number;
+  totalValue: number;
+  directPct: number; // % of securities
+  indirectPct: number; // % of securities
+  totalPct: number; // % of securities
+  sources: string[]; // ETF names contributing indirect exposure
+}
+
+export interface ClassifiedHoldingItem {
+  securityUuid: string;
+  name: string;
+  isin?: string;
+  marketValue: number;
+  profile: SecurityLookThroughProfile;
+}
+
+export interface LookThroughReport {
+  coveragePct: number; // % of holdings classified by ISIN/index/manual (non-generic)
+  totalValue: number;
+  securitiesValue: number;
+  assetClasses: ExposureSlice[];
+  regions: ExposureSlice[];
+  currencies: ExposureSlice[];
+  sectors: ExposureSlice[];
+  overlaps: OverlapItem[];
+  classifiedHoldings: ClassifiedHoldingItem[];
+}
+
+// ============================================================================
+// STANDARD INDEX / ETF LOOK-THROUGH TEMPLATES (Representative UCITS weights)
+// ============================================================================
+
+const IDX_MSCI_WORLD: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'MSCI World (Industrieländer)',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { 'USA / Nordamerika': 0.72, Europa: 0.16, Japan: 0.06, 'Pazifik / Sonstige': 0.06 },
+  currencies: { USD: 0.71, EUR: 0.09, JPY: 0.06, GBP: 0.04, CHF: 0.03, 'DKK / Nordics': 0.02, Sonstige: 0.05 },
+  sectors: {
+    'IT & Technologie': 0.25,
+    Finanzen: 0.16,
+    Industrie: 0.11,
+    Gesundheit: 0.11,
+    Konsum: 0.17,
+    Kommunikation: 0.08,
+    'Energie & Versorger': 0.07,
+    Immobilien: 0.02,
+    'Rohstoffe & Sonstige': 0.03,
+  },
+  topStocks: {
+    Apple: 0.048,
+    Microsoft: 0.044,
+    Nvidia: 0.046,
+    Amazon: 0.028,
+    Alphabet: 0.027,
+    'Meta Platforms': 0.019,
+    Tesla: 0.013,
+    'JPMorgan Chase': 0.01,
+    'Novo Nordisk': 0.005,
+    SAP: 0.004,
+  },
+};
+
+const IDX_ACWI: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'Global All-World (ACWI / FTSE All-World)',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: {
+    'USA / Nordamerika': 0.64,
+    Europa: 0.15,
+    'Schwellenländer (EM)': 0.11,
+    Japan: 0.05,
+    'Pazifik / Sonstige': 0.05,
+  },
+  currencies: {
+    USD: 0.63,
+    EUR: 0.08,
+    'HKD / CNY': 0.04,
+    JPY: 0.05,
+    GBP: 0.04,
+    CHF: 0.02,
+    Sonstige: 0.14,
+  },
+  sectors: {
+    'IT & Technologie': 0.25,
+    Finanzen: 0.16,
+    Industrie: 0.11,
+    Gesundheit: 0.11,
+    Konsum: 0.17,
+    Kommunikation: 0.08,
+    'Energie & Versorger': 0.07,
+    Immobilien: 0.02,
+    'Rohstoffe & Sonstige': 0.03,
+  },
+  topStocks: {
+    Apple: 0.042,
+    Microsoft: 0.039,
+    Nvidia: 0.041,
+    Amazon: 0.025,
+    Alphabet: 0.024,
+    'Meta Platforms': 0.017,
+    Tesla: 0.011,
+    'JPMorgan Chase': 0.009,
+    Tencent: 0.005,
+    'Novo Nordisk': 0.004,
+    SAP: 0.003,
+  },
+};
+
+const IDX_NASDAQ_100: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'Nasdaq-100 Index',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { 'USA / Nordamerika': 0.97, Europa: 0.02, 'Schwellenländer (EM)': 0.01 },
+  currencies: { USD: 0.98, EUR: 0.02 },
+  sectors: {
+    'IT & Technologie': 0.51,
+    Kommunikation: 0.16,
+    Konsum: 0.19,
+    Gesundheit: 0.06,
+    Industrie: 0.05,
+    'Energie & Versorger': 0.02,
+    'Rohstoffe & Sonstige': 0.01,
+  },
+  topStocks: {
+    Apple: 0.088,
+    Microsoft: 0.082,
+    Nvidia: 0.085,
+    Amazon: 0.055,
+    Alphabet: 0.052,
+    'Meta Platforms': 0.048,
+    Tesla: 0.035,
+    'Intuitive Surgical': 0.012,
+  },
+};
+
+const IDX_SP500: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'S&P 500 Index',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { 'USA / Nordamerika': 1.0 },
+  currencies: { USD: 1.0 },
+  sectors: {
+    'IT & Technologie': 0.31,
+    Finanzen: 0.13,
+    Gesundheit: 0.11,
+    Konsum: 0.16,
+    Kommunikation: 0.09,
+    Industrie: 0.09,
+    'Energie & Versorger': 0.06,
+    Immobilien: 0.02,
+    'Rohstoffe & Sonstige': 0.03,
+  },
+  topStocks: {
+    Apple: 0.068,
+    Microsoft: 0.064,
+    Nvidia: 0.065,
+    Amazon: 0.038,
+    Alphabet: 0.037,
+    'Meta Platforms': 0.026,
+    Tesla: 0.018,
+    'JPMorgan Chase': 0.014,
+  },
+};
+
+const IDX_EM: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'Emerging Markets (Schwellenländer)',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { 'Schwellenländer (EM)': 1.0 },
+  currencies: { 'HKD / CNY': 0.3, USD: 0.05, Sonstige: 0.65 },
+  sectors: {
+    'IT & Technologie': 0.23,
+    Finanzen: 0.22,
+    Konsum: 0.18,
+    Kommunikation: 0.09,
+    Industrie: 0.07,
+    'Energie & Versorger': 0.08,
+    Gesundheit: 0.04,
+    'Rohstoffe & Sonstige': 0.09,
+  },
+  topStocks: {
+    Tencent: 0.042,
+    Meituan: 0.013,
+    Xiaomi: 0.008,
+  },
+};
+
+const IDX_EUROPE_600: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'STOXX Europe 600',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { Europa: 1.0 },
+  currencies: { EUR: 0.52, GBP: 0.23, CHF: 0.14, 'DKK / Nordics': 0.11 },
+  sectors: {
+    Finanzen: 0.2,
+    Industrie: 0.17,
+    Gesundheit: 0.15,
+    Konsum: 0.19,
+    'IT & Technologie': 0.08,
+    'Energie & Versorger': 0.1,
+    Kommunikation: 0.03,
+    'Rohstoffe & Sonstige': 0.08,
+  },
+  topStocks: {
+    'Novo Nordisk': 0.028,
+    SAP: 0.023,
+    Allianz: 0.011,
+    'Münchener Rück': 0.007,
+  },
+};
+
+const IDX_WORLD_SMALL_CAP: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'MSCI World Small Cap',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { 'USA / Nordamerika': 0.62, Europa: 0.18, Japan: 0.12, 'Pazifik / Sonstige': 0.08 },
+  currencies: { USD: 0.61, EUR: 0.09, JPY: 0.12, GBP: 0.06, CHF: 0.02, Sonstige: 0.1 },
+  sectors: {
+    Industrie: 0.2,
+    Finanzen: 0.15,
+    Konsum: 0.18,
+    'IT & Technologie': 0.12,
+    Gesundheit: 0.1,
+    Immobilien: 0.08,
+    'Energie & Versorger': 0.07,
+    Kommunikation: 0.03,
+    'Rohstoffe & Sonstige': 0.07,
+  },
+};
+
+const IDX_WORLD_HIGH_DIV: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'Global High Dividend Yield',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: {
+    'USA / Nordamerika': 0.45,
+    Europa: 0.28,
+    'Schwellenländer (EM)': 0.12,
+    Japan: 0.08,
+    'Pazifik / Sonstige': 0.07,
+  },
+  currencies: { USD: 0.44, EUR: 0.15, GBP: 0.08, JPY: 0.08, CHF: 0.06, 'HKD / CNY': 0.05, Sonstige: 0.14 },
+  sectors: {
+    Finanzen: 0.27,
+    Konsum: 0.18,
+    Industrie: 0.12,
+    'Energie & Versorger': 0.15,
+    Gesundheit: 0.11,
+    'IT & Technologie': 0.07,
+    Kommunikation: 0.04,
+    'Rohstoffe & Sonstige': 0.06,
+  },
+  topStocks: {
+    'JPMorgan Chase': 0.022,
+    Allianz: 0.008,
+  },
+};
+
+const IDX_WORLD_IT: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'MSCI World Information Technology',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { 'USA / Nordamerika': 0.89, Europa: 0.07, Japan: 0.03, 'Pazifik / Sonstige': 0.01 },
+  currencies: { USD: 0.89, EUR: 0.06, JPY: 0.03, Sonstige: 0.02 },
+  sectors: { 'IT & Technologie': 1.0 },
+  topStocks: {
+    Apple: 0.185,
+    Microsoft: 0.175,
+    Nvidia: 0.18,
+    SAP: 0.015,
+    IBM: 0.012,
+  },
+};
+
+const IDX_WORLD_HEALTHCARE: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'MSCI World Health Care',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { 'USA / Nordamerika': 0.72, Europa: 0.22, Japan: 0.04, 'Pazifik / Sonstige': 0.02 },
+  currencies: { USD: 0.72, CHF: 0.09, EUR: 0.05, 'DKK / Nordics': 0.05, GBP: 0.04, JPY: 0.04, Sonstige: 0.01 },
+  sectors: { Gesundheit: 1.0 },
+  topStocks: {
+    'Novo Nordisk': 0.045,
+    'Intuitive Surgical': 0.022,
+  },
+};
+
+const IDX_DIGITAL_SECURITY: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'Digital Security / Cybersecurity ETF',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { 'USA / Nordamerika': 0.78, Europa: 0.1, Japan: 0.05, 'Schwellenländer (EM)': 0.05, 'Pazifik / Sonstige': 0.02 },
+  currencies: { USD: 0.78, EUR: 0.07, JPY: 0.05, Sonstige: 0.1 },
+  sectors: { 'IT & Technologie': 0.86, Industrie: 0.08, Kommunikation: 0.06 },
+};
+
+const IDX_CLEAN_ENERGY: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'Global Clean Energy ETF',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { 'USA / Nordamerika': 0.42, Europa: 0.28, 'Schwellenländer (EM)': 0.22, 'Pazifik / Sonstige': 0.08 },
+  currencies: { USD: 0.42, EUR: 0.18, 'DKK / Nordics': 0.08, 'HKD / CNY': 0.15, Sonstige: 0.17 },
+  sectors: { 'Energie & Versorger': 0.62, Industrie: 0.22, 'IT & Technologie': 0.16 },
+  topStocks: {
+    'NextEra Energy': 0.05,
+    Ørsted: 0.035,
+  },
+};
+
+const IDX_GLOBAL_REIT: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'FTSE EPRA/Nareit Global Property (REITs)',
+  assetClass: { 'Immobilien (REITs)': 1 },
+  regions: { 'USA / Nordamerika': 0.63, Europa: 0.13, Japan: 0.09, 'Pazifik / Sonstige': 0.1, 'Schwellenländer (EM)': 0.05 },
+  currencies: { USD: 0.63, EUR: 0.08, JPY: 0.09, GBP: 0.04, Sonstige: 0.16 },
+  sectors: { Immobilien: 1.0 },
+};
+
+const IDX_MULTI_ASSET_PORTFOLIO: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'Multi-Asset ETF (60 % Aktien / 30 % Anleihen / 10 % Rohstoffe)',
+  assetClass: { 'Aktien (ETFs)': 0.6, Anleihen: 0.3, Rohstoffe: 0.1 },
+  regions: { 'USA / Nordamerika': 0.34, Europa: 0.38, 'Schwellenländer (EM)': 0.18, Japan: 0.06, 'Pazifik / Sonstige': 0.04 },
+  currencies: { EUR: 0.44, USD: 0.36, JPY: 0.05, 'HKD / CNY': 0.06, Sonstige: 0.09 },
+  sectors: {
+    'IT & Technologie': 0.18,
+    Finanzen: 0.17,
+    Industrie: 0.13,
+    Konsum: 0.17,
+    Gesundheit: 0.11,
+    'Energie & Versorger': 0.09,
+    Kommunikation: 0.07,
+    'Rohstoffe & Sonstige': 0.08,
+  },
+};
+
+// ============================================================================
+// EXACT ISIN CATALOG (Well-known UCITS ETFs & Major Global Single Stocks)
+// ============================================================================
+
+const ISIN_PROFILES: Record<string, Omit<SecurityLookThroughProfile, 'source'>> = {
+  // Global / World ETFs
+  IE00B4L5Y983: IDX_MSCI_WORLD,
+  IE00B0M62Q58: IDX_MSCI_WORLD,
+  IE00BK5BQT80: IDX_ACWI,
+  LU1829220216: IDX_ACWI,
+  IE00B3YLTY66: IDX_ACWI,
+  IE00BF4RFH31: IDX_WORLD_SMALL_CAP,
+  IE00BYYHSQ67: { ...IDX_MSCI_WORLD, label: 'MSCI World Quality Dividend', sectors: IDX_WORLD_HIGH_DIV.sectors },
+  IE00B8GKDB10: IDX_WORLD_HIGH_DIV,
+  IE00BK5BR626: IDX_WORLD_HIGH_DIV,
+  // Regional & Tech / Sector ETFs
+  LU1829221024: IDX_NASDAQ_100,
+  LU0908500753: IDX_EUROPE_600,
+  IE00BK5BR733: IDX_EM,
+  IE00B3VVMM84: IDX_EM,
+  IE00BKM4GZ66: IDX_EM,
+  LU0533033667: IDX_WORLD_IT,
+  LU0533033238: IDX_WORLD_HEALTHCARE,
+  IE00BG0J4C88: IDX_DIGITAL_SECURITY,
+  IE00B1XNHC34: IDX_CLEAN_ENERGY,
+  LU1737652823: IDX_GLOBAL_REIT,
+  DE000ETF7011: IDX_MULTI_ASSET_PORTFOLIO,
+
+  // Major Single Stocks (accurate economic country/currency, even for ADRs & Cayman listings!)
+  US0378331005: stockProfile('Apple', 'USA / Nordamerika', 'USD', 'IT & Technologie'),
+  US5949181045: stockProfile('Microsoft', 'USA / Nordamerika', 'USD', 'IT & Technologie'),
+  US02079K1079: stockProfile('Alphabet', 'USA / Nordamerika', 'USD', 'Kommunikation'),
+  US02079K3059: stockProfile('Alphabet', 'USA / Nordamerika', 'USD', 'Kommunikation'),
+  US30303M1027: stockProfile('Meta Platforms', 'USA / Nordamerika', 'USD', 'Kommunikation'),
+  US67066G1040: stockProfile('Nvidia', 'USA / Nordamerika', 'USD', 'IT & Technologie'),
+  US0231351067: stockProfile('Amazon', 'USA / Nordamerika', 'USD', 'Konsum'),
+  US88160R1014: stockProfile('Tesla', 'USA / Nordamerika', 'USD', 'Konsum'),
+  US4592001014: stockProfile('IBM', 'USA / Nordamerika', 'USD', 'IT & Technologie'),
+  US38141G1040: stockProfile('Goldman Sachs', 'USA / Nordamerika', 'USD', 'Finanzen'),
+  US46625H1005: stockProfile('JPMorgan Chase', 'USA / Nordamerika', 'USD', 'Finanzen'),
+  US65339F1012: stockProfile('NextEra Energy', 'USA / Nordamerika', 'USD', 'Energie & Versorger'),
+  US46120E6023: stockProfile('Intuitive Surgical', 'USA / Nordamerika', 'USD', 'Gesundheit'),
+  // European & ADR Single Stocks
+  US6701002056: stockProfile('Novo Nordisk', 'Europa', 'DKK / Nordics', 'Gesundheit'), // Danish ADR!
+  DK0062498333: stockProfile('Novo Nordisk', 'Europa', 'DKK / Nordics', 'Gesundheit'),
+  DK0060094928: stockProfile('Ørsted', 'Europa', 'DKK / Nordics', 'Energie & Versorger'),
+  DE0008404005: stockProfile('Allianz', 'Europa', 'EUR', 'Finanzen'),
+  DE0008430026: stockProfile('Münchener Rück', 'Europa', 'EUR', 'Finanzen'),
+  DE0007164600: stockProfile('SAP', 'Europa', 'EUR', 'IT & Technologie'),
+  DE000A0D9PT0: stockProfile('MTU Aero Engines', 'Europa', 'EUR', 'Industrie'),
+  // China / Hong Kong (Cayman Islands KYG ISINs!)
+  KYG875721634: stockProfile('Tencent', 'Schwellenländer (EM)', 'HKD / CNY', 'Kommunikation'),
+  KYG9830T1067: stockProfile('Xiaomi', 'Schwellenländer (EM)', 'HKD / CNY', 'IT & Technologie'),
+  KYG596691041: stockProfile('Meituan', 'Schwellenländer (EM)', 'HKD / CNY', 'Konsum'),
+};
+
+function stockProfile(
+  company: string,
+  region: RegionBucket,
+  currency: CurrencyBucket,
+  sector: SectorBucket
+): Omit<SecurityLookThroughProfile, 'source'> {
+  return {
+    label: `Einzelaktie (${region} · ${sector})`,
+    assetClass: { Einzelaktien: 1 },
+    regions: { [region]: 1 },
+    currencies: { [currency]: 1 },
+    sectors: { [sector]: 1 },
+    topStocks: { [company]: 1.0 },
+  };
+}
+
+export function classifySecurityLookThrough(
+  holding: SecurityHolding,
+  override?: LookThroughOverride
+): SecurityLookThroughProfile {
+  if (override) {
+    return {
+      source: 'manual',
+      label: `Manuell (${override.assetBucket} · ${override.regionBucket})`,
+      assetClass: { [override.assetBucket]: 1 },
+      regions: { [override.regionBucket]: 1 },
+      currencies: { [override.currencyBucket]: 1 },
+      sectors: { [override.sectorBucket]: 1 },
+    };
+  }
+
+  const isin = holding.security.isin?.trim().toUpperCase() ?? '';
+  const name = holding.security.name ?? '';
+  const upper = name.toUpperCase();
+
+  // 1. Exact ISIN match
+  if (isin && ISIN_PROFILES[isin]) {
+    return { source: 'isin', ...ISIN_PROFILES[isin] };
+  }
+
+  // 2. Crypto detection
+  if (
+    upper.includes('BITCOIN') ||
+    upper.includes('ETHEREUM') ||
+    upper.includes('SOLANA') ||
+    upper.includes('CRYPTO') ||
+    /\b(BTC|ETH|SOL|XRP|ADA)\b/.test(upper)
+  ) {
+    return {
+      source: 'index',
+      label: 'Kryptowährung',
+      assetClass: { Krypto: 1 },
+      regions: { 'Pazifik / Sonstige': 1 },
+      currencies: { USD: 1 },
+      sectors: { 'Rohstoffe & Sonstige': 1 },
+    };
+  }
+
+  // 3. Commodities / Gold
+  if (upper.includes('GOLD') || upper.includes('SILBER') || upper.includes('SILVER') || upper.includes('EUWAX') || upper.includes('COMMODIT')) {
+    return {
+      source: 'index',
+      label: 'Rohstoffe / Edelmetalle',
+      assetClass: { Rohstoffe: 1 },
+      regions: { 'Pazifik / Sonstige': 1 },
+      currencies: { USD: 1 },
+      sectors: { 'Rohstoffe & Sonstige': 1 },
+    };
+  }
+
+  // 4. Bonds / Money Market
+  if (
+    upper.includes('OVERNIGHT') ||
+    upper.includes('XEON') ||
+    upper.includes('BOND') ||
+    upper.includes('TREASURY') ||
+    upper.includes('ANLEIHE') ||
+    upper.includes('AGGREGATE') ||
+    upper.includes('GOVT')
+  ) {
+    const isUsd = upper.includes('USD') || upper.includes('TREASURY');
+    return {
+      source: 'index',
+      label: 'Anleihen / Geldmarkt',
+      assetClass: { Anleihen: 1 },
+      regions: isUsd ? { 'USA / Nordamerika': 1 } : { Europa: 1 },
+      currencies: isUsd ? { USD: 1 } : { EUR: 1 },
+      sectors: { Finanzen: 1 },
+    };
+  }
+
+  // 5. Index / ETF name pattern matching
+  if (upper.includes('NASDAQ')) return { source: 'index', ...IDX_NASDAQ_100 };
+  if (upper.includes('S&P 500') || upper.includes('S&P500')) return { source: 'index', ...IDX_SP500 };
+  if (upper.includes('ALL-WORLD') || upper.includes('ACWI') || upper.includes('A.W.') || upper.includes('A.C.W.')) {
+    if (upper.includes('DIV') || upper.includes('H.D.Y.')) return { source: 'index', ...IDX_WORLD_HIGH_DIV };
+    return { source: 'index', ...IDX_ACWI };
+  }
+  if (upper.includes('EMERGING') || upper.includes('EMIMI') || upper.includes('EM IMI') || upper.includes('MSCI EM')) {
+    return { source: 'index', ...IDX_EM };
+  }
+  if (upper.includes('EUROPE') || upper.includes('STOXX') || upper.includes('DAX') || upper.includes('EMU')) {
+    return { source: 'index', ...IDX_EUROPE_600 };
+  }
+  if (upper.includes('WORLD')) {
+    if (upper.includes('SMALL')) return { source: 'index', ...IDX_WORLD_SMALL_CAP };
+    if (upper.includes('IT') || upper.includes('TECH')) return { source: 'index', ...IDX_WORLD_IT };
+    if (upper.includes('HEALTH') || upper.includes('HCTR')) return { source: 'index', ...IDX_WORLD_HEALTHCARE };
+    if (upper.includes('DIV')) return { source: 'index', ...IDX_WORLD_HIGH_DIV };
+    return { source: 'index', ...IDX_MSCI_WORLD };
+  }
+  if (upper.includes('REIT') || upper.includes('EPRA') || upper.includes('PROPERTY')) {
+    return { source: 'index', ...IDX_GLOBAL_REIT };
+  }
+  if (upper.includes('CLEAN ENERGY')) return { source: 'index', ...IDX_CLEAN_ENERGY };
+  if (upper.includes('SECURITY') || upper.includes('CYBER')) return { source: 'index', ...IDX_DIGITAL_SECURITY };
+
+  // 6. Generic fallback via ISIN country prefix for single stocks
+  const prefix = isin.slice(0, 2);
+  let region: RegionBucket = 'Pazifik / Sonstige';
+  let currency: CurrencyBucket = 'Sonstige';
+  if (prefix === 'US' || prefix === 'CA') {
+    region = 'USA / Nordamerika';
+    currency = 'USD';
+  } else if (['DE', 'FR', 'NL', 'IT', 'ES', 'AT', 'BE', 'FI', 'IE', 'LU'].includes(prefix)) {
+    region = 'Europa';
+    currency = 'EUR';
+  } else if (prefix === 'CH') {
+    region = 'Europa';
+    currency = 'CHF';
+  } else if (prefix === 'GB') {
+    region = 'Europa';
+    currency = 'GBP';
+  } else if (['DK', 'SE', 'NO'].includes(prefix)) {
+    region = 'Europa';
+    currency = 'DKK / Nordics';
+  } else if (prefix === 'JP') {
+    region = 'Japan';
+    currency = 'JPY';
+  } else if (['CN', 'HK', 'KY', 'TW', 'KR', 'IN', 'BR'].includes(prefix)) {
+    region = 'Schwellenländer (EM)';
+    currency = ['CN', 'HK', 'KY'].includes(prefix) ? 'HKD / CNY' : 'Sonstige';
+  }
+
+  return {
+    source: 'heuristic',
+    label: `Heuristik (${prefix || 'Unbekannt'})`,
+    assetClass: { Einzelaktien: 1 },
+    regions: { [region]: 1 },
+    currencies: { [currency]: 1 },
+    sectors: { 'Rohstoffe & Sonstige': 1 },
+  };
+}
+
+const BUCKET_COLORS: Record<string, string> = {
+  // Asset classes
+  'Aktien (ETFs)': '#6366f1',
+  Einzelaktien: '#38bdf8',
+  Cash: '#10b981',
+  Anleihen: '#14b8a6',
+  'Immobilien (REITs)': '#f59e0b',
+  Rohstoffe: '#eab308',
+  Krypto: '#f97316',
+  // Regions
+  'USA / Nordamerika': '#6366f1',
+  Europa: '#38bdf8',
+  'Schwellenländer (EM)': '#f59e0b',
+  Japan: '#ec4899',
+  'Pazifik / Sonstige': '#64748b',
+  // Currencies
+  USD: '#6366f1',
+  EUR: '#10b981',
+  'HKD / CNY': '#f59e0b',
+  GBP: '#38bdf8',
+  JPY: '#ec4899',
+  CHF: '#ef4444',
+  'DKK / Nordics': '#8b5cf6',
+  Sonstige: '#64748b',
+  // Sectors
+  'IT & Technologie': '#6366f1',
+  Finanzen: '#38bdf8',
+  Kommunikation: '#ec4899',
+  Gesundheit: '#10b981',
+  Konsum: '#f59e0b',
+  Industrie: '#8b5cf6',
+  'Energie & Versorger': '#14b8a6',
+  Immobilien: '#f97316',
+  'Rohstoffe & Sonstige': '#64748b',
+};
+
+export function computeLookThroughReport(
+  holdings: SecurityHolding[],
+  accounts: AccountBalance[],
+  overrides: Record<string, LookThroughOverride> = {}
+): LookThroughReport {
+  const assetAcc = new Map<string, number>();
+  const regionAcc = new Map<string, number>();
+  const currencyAcc = new Map<string, number>();
+  const sectorAcc = new Map<string, number>();
+
+  const add = (map: Map<string, number>, key: string, val: number) => {
+    if (val <= 0) return;
+    map.set(key, (map.get(key) ?? 0) + val);
+  };
+
+  const classifiedHoldings: ClassifiedHoldingItem[] = [];
+  let securitiesValue = 0;
+  let coveredValue = 0;
+  let equitySectorBaseValue = 0;
+
+  // Overlap tracking: company -> { directValue, indirectValue, sources }
+  const overlapMap = new Map<
+    string,
+    { directValue: number; indirectValue: number; sources: Set<string> }
+  >();
+
+  for (const h of holdings) {
+    const val = h.marketValue;
+    if (val <= 0.01) continue;
+    securitiesValue += val;
+
+    const profile = classifySecurityLookThrough(h, overrides[h.security.uuid]);
+    if (profile.source !== 'heuristic') coveredValue += val;
+
+    classifiedHoldings.push({
+      securityUuid: h.security.uuid,
+      name: h.security.name,
+      isin: h.security.isin,
+      marketValue: val,
+      profile,
+    });
+
+    for (const [k, w] of Object.entries(profile.assetClass)) {
+      add(assetAcc, k, val * (w ?? 0));
+    }
+    for (const [k, w] of Object.entries(profile.regions)) {
+      add(regionAcc, k, val * (w ?? 0));
+    }
+    for (const [k, w] of Object.entries(profile.currencies)) {
+      add(currencyAcc, k, val * (w ?? 0));
+    }
+
+    // Sectors apply to equities + REITs (skip crypto/commodities/bonds so sector % is clean)
+    const equityReitShare =
+      (profile.assetClass['Aktien (ETFs)'] ?? 0) +
+      (profile.assetClass['Einzelaktien'] ?? 0) +
+      (profile.assetClass['Immobilien (REITs)'] ?? 0);
+    if (equityReitShare > 0) {
+      const secVal = val * equityReitShare;
+      equitySectorBaseValue += secVal;
+      for (const [k, w] of Object.entries(profile.sectors)) {
+        add(sectorAcc, k, secVal * (w ?? 0));
+      }
+    }
+
+    // Track company overlaps
+    if (profile.topStocks) {
+      const isDirectStock = (profile.assetClass['Einzelaktien'] ?? 0) >= 0.99;
+      for (const [company, weight] of Object.entries(profile.topStocks)) {
+        let entry = overlapMap.get(company);
+        if (!entry) {
+          entry = { directValue: 0, indirectValue: 0, sources: new Set() };
+          overlapMap.set(company, entry);
+        }
+        if (isDirectStock) {
+          entry.directValue += val * weight;
+        } else {
+          entry.indirectValue += val * weight;
+          entry.sources.add(h.security.name);
+        }
+      }
+    }
+  }
+
+  // Add Cash accounts to Asset Class & Currency Exposure
+  let cashTotal = 0;
+  for (const a of accounts) {
+    if (a.balanceInBase <= 0.01) continue;
+    cashTotal += a.balanceInBase;
+    add(assetAcc, 'Cash', a.balanceInBase);
+    const ccyKey: CurrencyBucket =
+      a.account.currencyCode === 'USD'
+        ? 'USD'
+        : a.account.currencyCode === 'CHF'
+        ? 'CHF'
+        : a.account.currencyCode === 'GBP'
+        ? 'GBP'
+        : 'EUR';
+    add(currencyAcc, ccyKey, a.balanceInBase);
+  }
+
+  const totalValue = securitiesValue + cashTotal;
+
+  const toSlices = (map: Map<string, number>, denom: number): ExposureSlice[] =>
+    Array.from(map.entries())
+      .map(([name, value]) => ({
+        name,
+        value,
+        pct: denom > 0 ? (value / denom) * 100 : 0,
+        color: BUCKET_COLORS[name] ?? '#64748b',
+      }))
+      .sort((a, b) => b.value - a.value);
+
+  // Build complete Overlap / single-company look-through list (sorted by combined weight)
+  const overlaps: OverlapItem[] = Array.from(overlapMap.entries())
+    .map(([company, d]) => {
+      const total = d.directValue + d.indirectValue;
+      return {
+        company,
+        directValue: d.directValue,
+        indirectValue: d.indirectValue,
+        totalValue: total,
+        directPct: securitiesValue > 0 ? (d.directValue / securitiesValue) * 100 : 0,
+        indirectPct: securitiesValue > 0 ? (d.indirectValue / securitiesValue) * 100 : 0,
+        totalPct: securitiesValue > 0 ? (total / securitiesValue) * 100 : 0,
+        sources: Array.from(d.sources),
+      };
+    })
+    .filter((o) => o.totalValue > 1)
+    .sort((a, b) => b.totalValue - a.totalValue);
+
+  return {
+    coveragePct: securitiesValue > 0 ? (coveredValue / securitiesValue) * 100 : 100,
+    totalValue,
+    securitiesValue,
+    assetClasses: toSlices(assetAcc, totalValue),
+    regions: toSlices(regionAcc, securitiesValue),
+    currencies: toSlices(currencyAcc, totalValue),
+    sectors: toSlices(sectorAcc, equitySectorBaseValue),
+    overlaps,
+    classifiedHoldings,
+  };
+}

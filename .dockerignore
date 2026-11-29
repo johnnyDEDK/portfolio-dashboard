@@ -1,0 +1,13 @@
+# NEVER include personal financial data in Docker builds!
+*.portfolio
+*.portfolio.*
+*.xml
+.env
+.env.*
+!.env.example
+
+node_modules/
+dist/
+.git/
+.DS_Store
+*.log

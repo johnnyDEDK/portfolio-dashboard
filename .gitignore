@@ -1,0 +1,21 @@
+# Personal Portfolio Performance data files (NEVER commit!)
+*.portfolio
+*.portfolio.*
+*.xml
+
+# Dependencies & build output
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Environment files (e.g. Dropbox App Key)
+.env
+.env.*
+!.env.example
+
+# Editor & OS
+.DS_Store
+.idea/
+.vscode/
+*.log

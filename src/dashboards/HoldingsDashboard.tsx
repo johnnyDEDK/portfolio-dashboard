@@ -1,0 +1,353 @@
+import { useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Search, Landmark, LineChart as LineChartIcon } from 'lucide-react';
+import type { PortfolioSnapshot, SecurityHolding } from '../domain/types';
+import { formatCurrency, formatPercent, formatShares } from '../components/Formatters';
+import { InfoTip } from '../components/InfoTip';
+import { SecurityDetailModal } from '../components/SecurityDetailModal';
+
+type SortKey = 'marketValue' | 'xirrPct' | 'unrealizedGainPct' | 'unrealizedGain' | 'dayChangePct' | 'dividends' | 'name';
+
+interface HoldingsDashboardProps {
+  snapshot: PortfolioSnapshot;
+  privacyMode: boolean;
+}
+
+export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardProps) {
+  const [query, setQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('marketValue');
+  const [showClosed, setShowClosed] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [detailHolding, setDetailHolding] = useState<SecurityHolding | null>(null);
+
+  const ccy = snapshot.baseCurrency;
+  const sourceList = showClosed ? snapshot.closedHoldings : snapshot.holdings;
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = q
+      ? sourceList.filter(
+          (h) =>
+            h.security.name.toLowerCase().includes(q) ||
+            (h.security.isin?.toLowerCase().includes(q) ?? false) ||
+            (h.security.tickerSymbol?.toLowerCase().includes(q) ?? false) ||
+            (h.security.wkn?.toLowerCase().includes(q) ?? false) ||
+            (h.security.mergedAliases?.some((a) => a.toLowerCase().includes(q)) ?? false)
+        )
+      : [...sourceList];
+
+    list.sort((a, b) => {
+      switch (sortBy) {
+        case 'marketValue':
+          return b.marketValue - a.marketValue;
+        case 'xirrPct':
+          return (b.xirrPct ?? -999) - (a.xirrPct ?? -999);
+        case 'unrealizedGainPct':
+          return b.unrealizedGainPct - a.unrealizedGainPct;
+        case 'unrealizedGain':
+          return (showClosed ? b.realizedGain : b.unrealizedGain) - (showClosed ? a.realizedGain : a.unrealizedGain);
+        case 'dayChangePct':
+          return (b.dayChangePct ?? -999) - (a.dayChangePct ?? -999);
+        case 'dividends':
+          return b.dividendsReceived - a.dividendsReceived;
+        case 'name':
+          return a.security.name.localeCompare(b.security.name);
+      }
+    });
+    return list;
+  }, [sourceList, query, sortBy, showClosed]);
+
+  const activeAccounts = snapshot.accounts.filter((a) => Math.abs(a.balanceInBase) > 0.01);
+
+  return (
+    <div className="space-y-4">
+      {/* Controls */}
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Wertpapier, ISIN, WKN oder Ticker suchen…"
+              className="w-full rounded-xl bg-slate-900 border border-slate-800 pl-10 pr-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+          <div className="inline-flex rounded-xl bg-slate-900 border border-slate-800 p-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowClosed(false)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                !showClosed ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Offen ({snapshot.holdings.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowClosed(true)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                showClosed ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Archiv ({snapshot.closedHoldings.length})
+            </button>
+          </div>
+        </div>
+
+        {/* Sort chips */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {(
+              [
+                ['marketValue', 'Wert'],
+                ['xirrPct', 'XIRR p.a.'],
+                ['unrealizedGainPct', 'Rendite %'],
+                ['unrealizedGain', 'Gewinn €'],
+                ['dayChangePct', 'Heute %'],
+                ['dividends', 'Dividenden'],
+                ['name', 'A–Z'],
+              ] as Array<[SortKey, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSortBy(key)}
+                className={`px-3 py-1 rounded-full text-xs font-medium shrink-0 transition-colors ${
+                  sortBy === key
+                    ? 'bg-slate-200 text-slate-950 font-semibold'
+                    : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <InfoTip
+            title="Holdings, FIFO & Position-XIRR"
+            body="Zeigt alle offenen Wertpapiere (oder unter „Archiv“ komplett verkaufte Positionen). Einstandswert und realisierte Gewinne werden nach dem deutschen FIFO-Prinzip (First-In, First-Out) inkl. Gebühren berechnet. Tippe auf eine Position für Details, XIRR p.a. und den interaktiven Kurschart mit deinen Kauf-/Verkaufspunkten."
+          />
+        </div>
+      </div>
+
+      {/* Holdings List */}
+      <div className="space-y-2">
+        {filtered.length === 0 ? (
+          <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-8 text-center text-sm text-slate-400">
+            Keine passenden Wertpapiere gefunden.
+          </div>
+        ) : (
+          filtered.map((h) => (
+            <HoldingRow
+              key={h.security.uuid}
+              holding={h}
+              ccy={ccy}
+              privacyMode={privacyMode}
+              isClosed={showClosed}
+              expanded={expandedId === h.security.uuid}
+              onToggle={() =>
+                setExpandedId((prev) => (prev === h.security.uuid ? null : h.security.uuid))
+              }
+              onOpenDetail={() => setDetailHolding(h)}
+            />
+          ))
+        )}
+      </div>
+
+      <SecurityDetailModal
+        holding={detailHolding}
+        snapshot={snapshot}
+        privacyMode={privacyMode}
+        onClose={() => setDetailHolding(null)}
+      />
+
+      {/* Cash Accounts */}
+      {activeAccounts.length > 0 && (
+        <section className="rounded-2xl bg-slate-900/90 border border-slate-800/80 p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <Landmark className="w-4 h-4 text-sky-400" />
+            Konten / Liquidität ({activeAccounts.length})
+          </div>
+          <div className="divide-y divide-slate-800/70">
+            {activeAccounts.map((a) => (
+              <div key={a.account.uuid} className="py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-100 truncate">{a.account.name}</div>
+                  <div className="text-xs text-slate-500">{a.account.currencyCode}</div>
+                </div>
+                <div
+                  className={`text-sm font-bold tabular-nums shrink-0 ${
+                    a.balanceInBase >= 0 ? 'text-slate-100' : 'text-rose-400'
+                  }`}
+                >
+                  {formatCurrency(a.balanceInBase, ccy, privacyMode)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function HoldingRow({
+  holding: h,
+  ccy,
+  privacyMode,
+  isClosed,
+  expanded,
+  onToggle,
+  onOpenDetail,
+}: {
+  holding: SecurityHolding;
+  ccy: string;
+  privacyMode: boolean;
+  isClosed: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  onOpenDetail: () => void;
+}) {
+  const gain = isClosed ? h.realizedGain : h.unrealizedGain;
+  const gainPos = gain >= 0;
+
+  return (
+    <div className="rounded-2xl bg-slate-900/90 border border-slate-800/80 overflow-hidden transition-colors hover:border-slate-700">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="w-full p-3.5 sm:p-4 text-left flex items-center justify-between gap-3"
+      >
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold text-slate-100 truncate">{h.security.name}</span>
+            {!isClosed && (
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 tabular-nums shrink-0">
+                {h.weightPct.toFixed(1)}%
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-400 tabular-nums">
+            {!isClosed ? (
+              <>
+                <span>{formatShares(h.shares)} Stk.</span>
+                <span>•</span>
+                <span>{formatCurrency(h.currentPriceInBase, ccy, false)}</span>
+                {h.dayChangePct != null && (
+                  <span className={h.dayChangePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    ({formatPercent(h.dayChangePct)} heute)
+                  </span>
+                )}
+              </>
+            ) : (
+              <span>{h.security.isin || 'Geschlossene Position'}</span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="text-right">
+            <div className="text-sm font-bold text-slate-100 tabular-nums">
+              {isClosed
+                ? formatCurrency(h.realizedGain, ccy, privacyMode, { signed: true })
+                : formatCurrency(h.marketValue, ccy, privacyMode)}
+            </div>
+            <div className={`text-xs font-semibold tabular-nums ${gainPos ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {isClosed
+                ? 'Realisiert'
+                : `${formatCurrency(h.unrealizedGain, ccy, privacyMode, { signed: true, compact: true })} (${formatPercent(
+                    h.unrealizedGainPct
+                  )})`}
+            </div>
+          </div>
+          {expanded ? (
+            <ChevronUp className="w-4 h-4 text-slate-500" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-500" />
+          )}
+        </div>
+      </button>
+
+      {expanded && (
+        <div className="px-4 pb-4 pt-2 border-t border-slate-800/80 bg-slate-950/40 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          {!isClosed && (
+            <>
+              <div>
+                <div className="text-slate-500">Einstandswert (FIFO)</div>
+                <div className="font-semibold text-slate-200 tabular-nums mt-0.5">
+                  {formatCurrency(h.costBasis, ccy, privacyMode)}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Ø Kaufkurs (FIFO)</div>
+                <div className="font-semibold text-slate-200 tabular-nums mt-0.5">
+                  {formatCurrency(h.avgBuyPrice, ccy, false)}
+                </div>
+              </div>
+            </>
+          )}
+          <div>
+            <div className="text-slate-500">XIRR (p.a.)</div>
+            <div
+              className={`font-semibold tabular-nums mt-0.5 ${
+                h.xirrPct == null
+                  ? 'text-slate-400'
+                  : h.xirrPct >= 0
+                  ? 'text-emerald-400'
+                  : 'text-rose-400'
+              }`}
+            >
+              {formatPercent(h.xirrPct)}
+            </div>
+          </div>
+          <div>
+            <div className="text-slate-500">Realisierter G/V</div>
+            <div
+              className={`font-semibold tabular-nums mt-0.5 ${
+                h.realizedGain >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
+              {formatCurrency(h.realizedGain, ccy, privacyMode, { signed: true })}
+            </div>
+          </div>
+          <div>
+            <div className="text-slate-500">Dividenden (Netto)</div>
+            <div className="font-semibold text-emerald-400 tabular-nums mt-0.5">
+              {formatCurrency(h.dividendsReceived, ccy, privacyMode)}
+            </div>
+          </div>
+          <div>
+            <div className="text-slate-500">Gebühren / Steuern</div>
+            <div className="font-semibold text-slate-300 tabular-nums mt-0.5">
+              {formatCurrency(h.feesPaid, ccy, privacyMode)} / {formatCurrency(h.taxesPaid, ccy, privacyMode)}
+            </div>
+          </div>
+          {(h.security.isin || h.security.wkn || h.security.tickerSymbol) && (
+            <div>
+              <div className="text-slate-500">Kennung</div>
+              <div className="font-mono text-slate-300 mt-0.5 truncate">
+                {[h.security.isin, h.security.wkn, h.security.tickerSymbol].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+          )}
+          {h.security.mergedAliases && h.security.mergedAliases.length > 0 && (
+            <div className="col-span-2 sm:col-span-4 text-[11px] text-indigo-300/90 bg-indigo-500/10 border border-indigo-500/25 rounded-lg px-2.5 py-1.5">
+              Automatisch zusammengeführt (gleiche ISIN/WKN) mit:{' '}
+              <strong>{h.security.mergedAliases.join(', ')}</strong>
+            </div>
+          )}
+          <div className="col-span-2 sm:col-span-4 pt-1">
+            <button
+              type="button"
+              onClick={onOpenDetail}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 text-xs font-semibold transition-colors"
+            >
+              <LineChartIcon className="w-3.5 h-3.5" />
+              Kurschart, Kauf-/Verkaufspunkte &amp; Buchungen öffnen
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
