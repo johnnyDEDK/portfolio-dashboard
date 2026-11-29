@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parsePortfolioBinary } from '../../parser/portfolioParser';
 import { runMonteCarloProjection } from '../analytics';
@@ -8,10 +8,8 @@ import { buildPortfolioSnapshot } from '../engine';
 import { computeXirr } from '../performance';
 import type { PortfolioClient } from '../types';
 
-const SAMPLE_FILE = resolve(
-  process.cwd(),
-  'PortfolioPerformance_binary.backup-after-open.backup-after-open.backup-after-open.portfolio'
-);
+const foundPortfolio = readdirSync(process.cwd()).find((f) => f.endsWith('.portfolio'));
+const SAMPLE_FILE = foundPortfolio ? resolve(process.cwd(), foundPortfolio) : '';
 
 describe('domain calculation engine', () => {
   it('computes exact XIRR for simple annual cashflows', () => {

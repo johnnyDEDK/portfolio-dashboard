@@ -1,12 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parsePortfolioBinary, decodeDecimalValue, epochDayToIso } from '../portfolioParser';
 
-const SAMPLE_FILE = resolve(
-  process.cwd(),
-  'PortfolioPerformance_binary.backup-after-open.backup-after-open.backup-after-open.portfolio'
-);
+const foundPortfolio = readdirSync(process.cwd()).find((f) => f.endsWith('.portfolio'));
+const SAMPLE_FILE = foundPortfolio ? resolve(process.cwd(), foundPortfolio) : '';
 
 describe('portfolioParser', () => {
   it('decodes PDecimalValue (signed two-complement BigInteger + scale)', () => {

@@ -14,6 +14,7 @@ import {
   Loader2,
   Activity,
   RotateCcw,
+  Binoculars,
 } from 'lucide-react';
 import { parsePortfolioBinary } from './parser/portfolioParser';
 import { buildPortfolioSnapshot } from './domain/engine';
@@ -40,6 +41,7 @@ import {
 } from './storage/dropbox';
 import { OverviewDashboard } from './dashboards/OverviewDashboard';
 import { HoldingsDashboard } from './dashboards/HoldingsDashboard';
+import { WatchlistDashboard } from './dashboards/WatchlistDashboard';
 import { BenchmarkDashboard } from './dashboards/BenchmarkDashboard';
 import { AnalyticsDashboard } from './dashboards/AnalyticsDashboard';
 import { AllocationDashboard } from './dashboards/AllocationDashboard';
@@ -47,12 +49,13 @@ import { DividendsDashboard } from './dashboards/DividendsDashboard';
 import { CustomDashboards, DEFAULT_CUSTOM_DASHBOARDS } from './dashboards/CustomDashboards';
 import { ImportModal } from './components/ImportModal';
 
-type NavTab = 'overview' | 'holdings' | 'benchmark' | 'analytics' | 'allocation' | 'dividends' | 'custom';
+type NavTab = 'overview' | 'holdings' | 'watchlist' | 'benchmark' | 'analytics' | 'allocation' | 'dividends' | 'custom';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: typeof TrendingUp; mobileBottom?: boolean }> = [
   { id: 'overview', label: 'Übersicht', shortLabel: 'Start', icon: TrendingUp, mobileBottom: true },
-  { id: 'holdings', label: 'Holdings', shortLabel: 'Holdings', icon: Briefcase, mobileBottom: true },
-  { id: 'benchmark', label: 'ETF-Vergleich', shortLabel: 'Vergleich', icon: GitCompareArrows, mobileBottom: true },
+  { id: 'holdings', label: 'Holdings', shortLabel: 'Depot', icon: Briefcase, mobileBottom: true },
+  { id: 'watchlist', label: 'Watchlist', shortLabel: 'Watch', icon: Binoculars, mobileBottom: true },
+  { id: 'benchmark', label: 'ETF-Vergleich', shortLabel: 'Vergl.', icon: GitCompareArrows, mobileBottom: true },
   { id: 'analytics', label: 'Analyse', shortLabel: 'Analyse', icon: BarChart3, mobileBottom: true },
   { id: 'allocation', label: 'Allokation', shortLabel: 'Allok.', icon: PieChart, mobileBottom: true },
   { id: 'dividends', label: 'Dividenden', shortLabel: 'Divid.', icon: Coins, mobileBottom: true },
@@ -212,13 +215,19 @@ export function App() {
     if (!baseClient || !snapshot || !meta || updatingQuotes) return;
     setUpdatingQuotes(true);
     setSyncError(null);
-    const openUuids = new Set(snapshot.holdings.map((h) => h.security.uuid));
-    setQuoteProgress({ done: 0, total: openUuids.size });
+    // Include ALL open holdings AND all watchlist securities so watchlist analytics stay 100% live!
+    const targetUuids = new Set(snapshot.holdings.map((h) => h.security.uuid));
+    for (const wl of baseClient.watchlists) {
+      for (const uuid of wl.securityUuids) {
+        targetUuids.add(uuid);
+      }
+    }
+    setQuoteProgress({ done: 0, total: targetUuids.size });
 
     try {
       const overlay = await fetchLiveQuotesForPortfolio(
         baseClient,
-        openUuids,
+        targetUuids,
         meta.fileName,
         setQuoteProgress
       );
@@ -506,6 +515,9 @@ export function App() {
               {activeTab === 'holdings' && (
                 <HoldingsDashboard snapshot={snapshot} privacyMode={privacyMode} />
               )}
+              {activeTab === 'watchlist' && (
+                <WatchlistDashboard snapshot={snapshot} privacyMode={privacyMode} />
+              )}
               {activeTab === 'benchmark' && (
                 <BenchmarkDashboard
                   snapshot={snapshot}
@@ -539,8 +551,8 @@ export function App() {
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800/90 px-1 pt-1 pb-safe">
-        <div className="grid grid-cols-6 gap-0.5">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800/90 px-0.5 pt-1 pb-safe">
+        <div className="grid grid-cols-7 gap-0.5">
           {NAV_ITEMS.filter((item) => item.mobileBottom).map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

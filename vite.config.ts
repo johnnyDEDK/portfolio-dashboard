@@ -11,6 +11,7 @@ import {
   parseYahooChartPayload,
   type QuoteRange,
 } from './src/domain/quoteMapper';
+import { onRequestGet as fundamentalsHandler } from './functions/api/fundamentals';
 
 /**
  * Dev-server-only middleware for:
@@ -156,6 +157,20 @@ function devLocalPortfolioPlugin(): Plugin {
         res.statusCode = 404;
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ error: 'Keine historischen Kursdaten', isin: validIsin }));
+      });
+
+      server.middlewares.use('/api/fundamentals', async (req, res) => {
+        try {
+          const webReq = new Request(`http://localhost/api/fundamentals${req.url || ''}`);
+          const webResp = await fundamentalsHandler({ request: webReq });
+          res.statusCode = webResp.status;
+          webResp.headers.forEach((v, k) => res.setHeader(k, v));
+          res.end(await webResp.text());
+        } catch (err) {
+          res.statusCode = 502;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Fehler' }));
+        }
       });
     },
   };
