@@ -94,6 +94,7 @@ type PortfolioFilterMode =
   | 'sell'
   | 'trim'
   | 'taxLock'
+  | 'lossPot'
   | 'add'
   | 'stocks'
   | 'etfs';
@@ -419,6 +420,11 @@ export function WatchlistDashboard({
       if (pfFilterMode === 'sell') return ev.holdingAction === 'SELL_CANDIDATE';
       if (pfFilterMode === 'trim') return ev.holdingAction === 'TRIM_REBALANCE';
       if (pfFilterMode === 'taxLock') return ev.holdingAction === 'TAX_LOCKED_HOLD';
+      if (pfFilterMode === 'lossPot') {
+        return portfolioResearch.summary.taxOptimization.lossCandidateUuids.includes(
+          ev.security.uuid
+        );
+      }
       if (pfFilterMode === 'add') return ev.holdingAction === 'ADD_CANDIDATE';
       if (pfFilterMode === 'stocks') return !ev.isEtf && !ev.isCrypto;
       if (pfFilterMode === 'etfs') return ev.isEtf;
@@ -651,24 +657,26 @@ export function WatchlistDashboard({
               label="Verkauf / Trim / Steuer"
               value={`${pfSummary.sellCandidates.length} Verk. · ${pfSummary.trimCandidates.length} Trim`}
               subValue={
-                pfSummary.taxLockedHolds.length > 0 || pfSummary.harvestableTaxCreditFromSellsEur >= 50
-                  ? `Steuer-Lock: ${pfSummary.taxLockedHolds.length}${
-                      pfSummary.harvestableTaxCreditFromSellsEur >= 50
-                        ? ` · Verlusttopf +${formatCurrency(
-                            pfSummary.harvestableTaxCreditFromSellsEur,
-                            ccy,
-                            privacyMode,
-                            { compact: true, decimals: 0 }
-                          )}`
+                pfSummary.taxOptimization.totalPotentialTaxShieldEur >= 40
+                  ? `Verlusttopf-Steuervorteil: +${formatCurrency(
+                      pfSummary.taxOptimization.totalPotentialTaxShieldEur,
+                      ccy,
+                      privacyMode,
+                      { compact: true, decimals: 0 }
+                    )}${
+                      pfSummary.taxLockedHolds.length > 0
+                        ? ` · Lock: ${pfSummary.taxLockedHolds.length}`
                         : ''
                     }`
+                  : pfSummary.taxLockedHolds.length > 0
+                  ? `Steuer-Lock-In: ${pfSummary.taxLockedHolds.length} Positionen`
                   : 'Kein akuter Verkaufsdruck'
               }
               tone={pfSummary.sellCandidates.length > 0 ? 'negative' : pfSummary.trimCandidates.length > 0 ? 'accent' : 'positive'}
               icon={<Scale className="w-4 h-4 text-rose-400" />}
               info={{
-                title: 'Steueradjustierter Handlungsbedarf',
-                body: 'Trennt sauber zwischen echten Verkaufskandidaten (schwach + geringe Steuerlast oder Verlusttopf-Vorteil), Trim-Kandidaten (Klumpenrisiko > 8 % / überhitzt) und Steuer-Lock-In-Positionen (angeschlagen, aber zu hohe Steuer-Hürde für Verkauf).',
+                title: 'Steueradjustierter Handlungsbedarf & Verlusttöpfe',
+                body: 'Kombiniert Verkaufskandidaten, Klumpen-Trimming und deine aktuellen deutschen Verlusttöpfe (YTD realisiert + offene Tax-Loss-Harvesting-Positionen getrennt nach Aktien-Topf und Sonstigem Topf).',
               }}
             />
           </div>
@@ -787,6 +795,122 @@ export function WatchlistDashboard({
               </div>
             </div>
 
+            {/* Dedicated German Tax-Loss Optimization & Pair-Trade Strip */}
+            {pfSummary.taxOptimization.totalPotentialTaxShieldEur >= 40 && (
+              <div className="rounded-xl bg-emerald-950/25 border border-emerald-500/30 p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 font-bold text-emerald-300 text-[11px] uppercase tracking-wider">
+                    <Receipt className="w-3.5 h-3.5" />
+                    <span>Steueroptimierung &amp; Verlusttöpfe (DE § 20 Abs. 6 EStG)</span>
+                    <InfoTip
+                      title="Verlusttöpfe & steuerneutrales Rebalancing"
+                      body="Berücksichtigt exakt deine bestehenden YTD-Verlusttöpfe sowie alle offenen Tax-Loss-Harvesting-Positionen (> 50 € Buchverlust). Wichtig im deutschen Steuerrecht: Der Aktien-Verlusttopf darf NUR gegen Einzelaktien-Gewinne verrechnet werden; der Sonstige Topf (ETFs) gegen ETFs, Dividenden, Zinsen UND Aktiengewinne."
+                    />
+                  </div>
+                  {pfSummary.taxOptimization.lossCandidateUuids.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPfFilterMode((prev) => (prev === 'lossPot' ? 'all' : 'lossPot'))
+                      }
+                      className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/35 transition-colors"
+                    >
+                      {pfFilterMode === 'lossPot'
+                        ? 'Alle Positionen zeigen'
+                        : `${pfSummary.taxOptimization.lossCandidateUuids.length} Verlust-Titel filtern`}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 tabular-nums">
+                  <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
+                    <div className="text-[10px] text-slate-400">Aktien-Verlusttopf (verfügbar)</div>
+                    <div className="font-bold text-emerald-300 mt-0.5">
+                      {formatCurrency(
+                        pfSummary.taxOptimization.existingStockLossPotEur +
+                          pfSummary.taxOptimization.harvestableStockLossEur,
+                        ccy,
+                        privacyMode,
+                        { decimals: 0 }
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      {pfSummary.taxOptimization.topStockLossNames.length > 0
+                        ? `Offen: ${pfSummary.taxOptimization.topStockLossNames.slice(0, 2).join(', ')}`
+                        : pfSummary.taxOptimization.existingStockLossPotEur > 0
+                        ? 'Bereits YTD realisiert'
+                        : 'Kein offener Aktienverlust'}
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
+                    <div className="text-[10px] text-slate-400">Sonst. Topf (ETF · nach TFS)</div>
+                    <div className="font-bold text-sky-300 mt-0.5">
+                      {formatCurrency(
+                        pfSummary.taxOptimization.existingOtherLossPotEur +
+                          pfSummary.taxOptimization.harvestableOtherLossTaxableEur,
+                        ccy,
+                        privacyMode,
+                        { decimals: 0 }
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      {pfSummary.taxOptimization.topOtherLossNames.length > 0
+                        ? `Offen: ${pfSummary.taxOptimization.topOtherLossNames.slice(0, 2).join(', ')}`
+                        : 'Für ETFs, Dividenden & Zinsen'}
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
+                    <div className="text-[10px] text-slate-400">Steuerersparnis-Potenzial</div>
+                    <div className="font-bold text-emerald-400 mt-0.5">
+                      ~{formatCurrency(pfSummary.taxOptimization.totalPotentialTaxShieldEur, ccy, privacyMode, { decimals: 0 })}
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {pfSummary.taxOptimization.immediateYtdRefundPotentialEur >= 50
+                        ? `Davon ~${formatCurrency(
+                            pfSummary.taxOptimization.immediateYtdRefundPotentialEur,
+                            ccy,
+                            privacyMode,
+                            { decimals: 0 }
+                          )} YTD erstattbar`
+                        : 'Bei Verrechnung gegen Gewinne'}
+                    </div>
+                  </div>
+                </div>
+
+                {pfSummary.taxOptimization.suggestedPairTrade && (
+                  <p className="text-[11px] text-emerald-100/90 leading-relaxed">
+                    <strong>Konkreter Paar-Trade:</strong> Durch Realisierung im{' '}
+                    <strong>{pfSummary.taxOptimization.suggestedPairTrade.potLabel}</strong>
+                    {pfSummary.taxOptimization.suggestedPairTrade.loserNames.length > 0
+                      ? ` (${pfSummary.taxOptimization.suggestedPairTrade.loserNames
+                          .slice(0, 2)
+                          .join(', ')})`
+                      : ''}{' '}
+                    lassen sich bis zu{' '}
+                    <strong className="text-emerald-300 tabular-nums">
+                      {formatCurrency(
+                        pfSummary.taxOptimization.suggestedPairTrade.taxFreeTrimValueEur,
+                        ccy,
+                        privacyMode,
+                        { decimals: 0 }
+                      )}
+                    </strong>{' '}
+                    bei <strong>{pfSummary.taxOptimization.suggestedPairTrade.winnerName}</strong>{' '}
+                    komplett steuerfrei abbauen (Steuerersparnis ~
+                    {formatCurrency(
+                      pfSummary.taxOptimization.suggestedPairTrade.taxSavedEur,
+                      ccy,
+                      privacyMode,
+                      { decimals: 0 }
+                    )}
+                    ).
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Concrete CIO Insights */}
             {pfSummary.cioInsights.length > 0 && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
@@ -831,6 +955,10 @@ export function WatchlistDashboard({
                     ['sell', `Verkauf prüfen (${pfSummary.sellCandidates.length})`],
                     ['trim', `Trimmen (${pfSummary.trimCandidates.length})`],
                     ['taxLock', `Steuer-Halten (${pfSummary.taxLockedHolds.length})`],
+                    [
+                      'lossPot',
+                      `Verlusttöpfe (${pfSummary.taxOptimization.lossCandidateUuids.length})`,
+                    ],
                     ['add', `Aufstocken (${pfSummary.addCandidates.length})`],
                     [
                       'stocks',
@@ -853,6 +981,8 @@ export function WatchlistDashboard({
                           ? 'bg-orange-500 text-white font-semibold'
                           : id === 'taxLock'
                           ? 'bg-amber-500 text-slate-950 font-semibold'
+                          : id === 'lossPot'
+                          ? 'bg-teal-500 text-slate-950 font-semibold'
                           : id === 'add'
                           ? 'bg-emerald-500 text-slate-950 font-semibold'
                           : 'bg-indigo-500 text-white font-semibold'
@@ -1134,6 +1264,18 @@ function WatchlistCard({
                   title={`Steuer bei Vollverkauf ~${Math.round(tax.estimatedTaxOnFullSaleEur)} € · Reinvestitions-Hürde +${tax.reinvestmentHurdlePct.toFixed(1)} %`}
                 >
                   Steuer-Hürde +{tax.reinvestmentHurdlePct.toFixed(1)} %
+                </span>
+              )}
+              {holdingEval && tax && tax.taxFreeTrimValueEur >= 500 && tax.taxSavingsViaLossPotEur >= 50 && (
+                <span
+                  className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-300 border border-teal-500/30 tabular-nums shrink-0"
+                  title={`Durch Verrechnung mit deinem Verlusttopf bis zu ${Math.round(tax.taxFreeTrimValueEur)} € steuerfrei trimmbar`}
+                >
+                  Steuerfrei trimmbar:{' '}
+                  {formatCurrency(tax.taxFreeTrimValueEur, ccy, privacyMode, {
+                    compact: true,
+                    decimals: 0,
+                  })}
                 </span>
               )}
               {holdingEval && tax && tax.taxLossCreditEur >= 50 && (
@@ -1477,6 +1619,16 @@ function WatchlistCard({
                   </div>
                 </div>
               </div>
+
+              {tax.taxOptimizationTip && (
+                <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-[11px] text-emerald-200 leading-relaxed flex items-start gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-emerald-300">Steueroptimierung:</strong>{' '}
+                    {tax.taxOptimizationTip}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 

@@ -169,14 +169,53 @@ describe('Portfolio Holdings Research & Tax-Aware CIO Advisor', () => {
         expect(lossEv.taxImpact.reinvestmentHurdlePct).toBe(0);
       }
 
-      // Weak high-gain stock -> TAX_LOCKED_HOLD (recognizes heavy German tax hurdle!)
+      // Weak high-gain stock -> TAX_LOCKED_HOLD (recognizes heavy German tax hurdle!) or unlocked via loss pot
       if (highGainStock) {
         const lockEv = evaluations.find((e) => e.security.uuid === highGainStock.security.uuid)!;
         expect(lockEv.taxImpact.reinvestmentHurdlePct).toBeGreaterThan(12);
-        expect(lockEv.holdingAction === 'TAX_LOCKED_HOLD' || lockEv.holdingAction === 'TRIM_REBALANCE').toBe(true);
+        expect(
+          lockEv.holdingAction === 'TAX_LOCKED_HOLD' ||
+            lockEv.holdingAction === 'TRIM_REBALANCE' ||
+            lockEv.holdingAction === 'SELL_CANDIDATE'
+        ).toBe(true);
       }
 
-      expect(summary.cioInsights.length).toBeGreaterThan(0);
+      // German Tax-Loss Optimization & Pair-Trade matching must be populated from Tax Cockpit
+      const taxOpt = summary.taxOptimization;
+      expect(taxOpt.harvestableStockLossEur + taxOpt.harvestableOtherLossTaxableEur).toBeGreaterThan(0);
+      expect(taxOpt.totalPotentialTaxShieldEur).toBeGreaterThan(40);
+      expect(taxOpt.lossCandidateUuids.length).toBeGreaterThan(0);
+      expect(taxOpt.suggestedPairTrade).not.toBeNull();
+      expect(taxOpt.suggestedPairTrade!.taxFreeTrimValueEur).toBeGreaterThan(300);
+      expect(taxOpt.suggestedPairTrade!.taxSavedEur).toBeGreaterThan(50);
+
+      // Allianz (stock winner) should know exact tax-free trim value via Aktien-Verlusttopf
+      if (allianz) {
+        const alvEv = evaluations.find((e) => e.security.uuid === allianz.security.uuid)!;
+        expect(alvEv.taxImpact.availableLossPotOffsetEur).toBeGreaterThan(0);
+        expect(alvEv.taxImpact.taxFreeTrimValueEur).toBeGreaterThan(500);
+        expect(alvEv.taxImpact.taxOptimizationTip).toContain('steuerfrei');
+      }
+
+      // Losing stock should carry concrete Aktien-Verlusttopf tip
+      if (lossStock) {
+        const lossEv = evaluations.find((e) => e.security.uuid === lossStock.security.uuid)!;
+        expect(lossEv.taxImpact.taxOptimizationTip).toContain('Verlusttopf');
+      }
+
+      expect(summary.cioInsights.some((i) => i.title.includes('Steueroptimierung'))).toBe(true);
+      console.log('[Tax Optimization Verified]', {
+        stockPot: Math.round(taxOpt.existingStockLossPotEur + taxOpt.harvestableStockLossEur),
+        otherPotTaxable: Math.round(taxOpt.existingOtherLossPotEur + taxOpt.harvestableOtherLossTaxableEur),
+        taxShieldEur: Math.round(taxOpt.totalPotentialTaxShieldEur),
+        pairTrade: taxOpt.suggestedPairTrade
+          ? {
+              winner: taxOpt.suggestedPairTrade.winnerName,
+              taxFreeTrimEur: Math.round(taxOpt.suggestedPairTrade.taxFreeTrimValueEur),
+              taxSavedEur: Math.round(taxOpt.suggestedPairTrade.taxSavedEur),
+            }
+          : null,
+      });
     }
   );
 });

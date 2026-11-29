@@ -39,10 +39,48 @@ export interface HoldingTaxImpact {
    *   hurdle = taxDrag / (1 - taxDrag)
    */
   reinvestmentHurdlePct: number;
+  /** Matching German loss pot available (YTD realized + open harvestable losses in compatible pot) */
+  availableLossPotOffsetEur: number;
+  /** Estimated tax on full sale AFTER offsetting available matching loss pot */
+  taxAfterLossPotEur: number;
+  /** Direct EUR tax savings achievable by pairing sale with matching loss pot */
+  taxSavingsViaLossPotEur: number;
+  /** Market value (EUR) of this winning position that can be trimmed 100% tax-free via matching loss pot */
+  taxFreeTrimValueEur: number;
+  /** Concrete German tax-optimization advice tailored to this position & depot loss pots */
+  taxOptimizationTip: string | null;
   /** Crypto § 23 EStG fields (only populated for crypto holdings) */
   cryptoTaxFreeSharePct?: number;
   cryptoNextUnlockDate?: string | null;
   cryptoDaysToNextUnlock?: number | null;
+}
+
+export interface PortfolioTaxOptimizationSummary {
+  /** Existing YTD realized loss pot in Aktien-Topf (>= 0) */
+  existingStockLossPotEur: number;
+  /** Existing YTD realized loss pot in Sonstiger Topf (>= 0) */
+  existingOtherLossPotEur: number;
+  /** Open unrealized losses > 50 € in single stocks (Aktien-Topf) */
+  harvestableStockLossEur: number;
+  /** Open unrealized losses > 50 € in ETFs (taxable portion after TFS entering Sonstiger Topf) */
+  harvestableOtherLossTaxableEur: number;
+  /** Combined tax-shield value (EUR) of all harvestable + existing loss pots */
+  totalPotentialTaxShieldEur: number;
+  /** Immediate cash tax refund achievable against YTD realized gains/dividends/interest */
+  immediateYtdRefundPotentialEur: number;
+  /** Open positions with harvestable loss (> 50 €) */
+  lossCandidateUuids: string[];
+  topStockLossNames: string[];
+  topOtherLossNames: string[];
+  /** Concrete pair-trade suggestion (harvest losers to tax-free trim an overweight/weak winner) */
+  suggestedPairTrade: {
+    winnerName: string;
+    winnerWeightPct: number;
+    taxFreeTrimValueEur: number;
+    taxSavedEur: number;
+    potLabel: string;
+    loserNames: string[];
+  } | null;
 }
 
 export interface HoldingResearchEvaluation extends WatchlistEvaluation {
@@ -86,6 +124,7 @@ export interface PortfolioResearchSummary {
   /** Tax-Loss Harvesting & Concentration insights */
   sellCandidatesTotalValueEur: number;
   harvestableTaxCreditFromSellsEur: number;
+  taxOptimization: PortfolioTaxOptimizationSummary;
   overweightSingleStocks: HoldingResearchEvaluation[];
   overheatedCount: number;
   downtrendCount: number;
@@ -194,11 +233,40 @@ export function evaluatePortfolioHoldings(
   const totalPortfolioValue = Math.max(1, perfAll.totalValue);
   const totalSecuritiesValue = Math.max(1, perfAll.securitiesValue);
 
-  // Pull exact FIFO § 23 EStG crypto tax-free lot status from ProAudit
+  // Pull exact German Tax Cockpit data (YTD realized pots, open Tax-Loss Harvesting pots & § 23 EStG crypto lots)
   const proAudit = snapshot.getProAudit();
+  const taxCockpit = proAudit.tax;
   const cryptoTaxByUuid = new Map(
-    proAudit.tax.cryptoHoldings.map((c) => [c.securityUuid, c])
+    taxCockpit.cryptoHoldings.map((c) => [c.securityUuid, c])
   );
+
+  // German § 20 Abs. 6 EStG loss-pot pools:
+  // - Aktien-Verlusttopf: ONLY offsettable against single-stock gains
+  // - Sonstiger Verlusttopf: offsettable against ETFs, dividends, interest AND single-stock gains!
+  const existingStockLossPotEur = Math.max(0, -taxCockpit.ytdRealizedStockNet);
+  const existingOtherLossPotEur = Math.max(0, -taxCockpit.ytdRealizedOtherNet);
+  const harvestableStockLossEur = taxCockpit.totalHarvestableStockLoss;
+  // Equity ETF losses enter Sonstiger Topf at 70% due to 30% Teilfreistellung
+  const harvestableOtherLossTaxableEur = taxCockpit.totalHarvestableOtherLoss * 0.7;
+
+  const stockLossCandidates = taxCockpit.lossCandidates.filter((c) => c.pot === 'Aktien-Topf');
+  const otherLossCandidates = taxCockpit.lossCandidates.filter((c) => c.pot === 'Sonstiger Topf (ETF)');
+  const topStockLossNames = stockLossCandidates.slice(0, 3).map((c) => c.name);
+  const topOtherLossNames = otherLossCandidates.slice(0, 3).map((c) => c.name);
+
+  // Total available taxable loss offsets across the depot
+  const totalStockPotPoolEur = existingStockLossPotEur + harvestableStockLossEur;
+  const totalOtherPotPoolEur = existingOtherLossPotEur + harvestableOtherLossTaxableEur;
+  const totalCombinedPotForStocksEur = totalStockPotPoolEur + totalOtherPotPoolEur;
+
+  // Identify top single-stock winner (for concrete loss-harvesting pairing advice on losing stocks)
+  const topStockWinnerHolding = holdings
+    .filter(
+      (h) =>
+        h.unrealizedGain > 500 &&
+        !/ETF|UCITS|MSCI|FTSE|STOXX|BITCOIN|ETHEREUM|SOLANA/i.test(h.security.name)
+    )
+    .sort((a, b) => b.marketValue - a.marketValue)[0];
 
   // Reuse the exact 6-pillar technical + fundamental + Wall Street + correlation engine
   const baseEvals = evaluateWatchlist(
@@ -218,11 +286,12 @@ export function evaluatePortfolioHoldings(
     const portfolioWeightPct = (holding.marketValue / totalPortfolioValue) * 100;
     const securitiesWeightPct = (holding.marketValue / totalSecuritiesValue) * 100;
 
-    // 1. Exact German Tax Impact on Sale
+    // 1. Exact German Tax Impact on Sale (including matching Verlusttöpfe!)
     const taxClassInfo = classifyHoldingTax(holding, base.isEtf, isCrypto, liveEtfCache);
+    const tfsFactor = 1 - taxClassInfo.teilfreistellungPct / 100;
     const effectiveRate = isCrypto
       ? 0.42 // conservative top marginal income tax rate if sold inside 1-year lock-up (§ 23 EStG)
-      : DE_ABGELTUNG_WITH_SOLI * (1 - taxClassInfo.teilfreistellungPct / 100);
+      : DE_ABGELTUNG_WITH_SOLI * tfsFactor;
 
     let estimatedTaxOnFullSaleEur = 0;
     let taxLossCreditEur = 0;
@@ -261,6 +330,93 @@ export function evaluatePortfolioHoldings(
     const taxFrac = Math.min(0.49, taxDragPctOfValue / 100);
     const reinvestmentHurdlePct = taxFrac > 0 ? (taxFrac / (1 - taxFrac)) * 100 : 0;
 
+    // Matching loss-pot offset for THIS position (strictly obeying § 20 Abs. 6 EStG!)
+    // Taxable gain entering German tax base = unrealizedGain * tfsFactor (1.0 for stocks, 0.7 for equity ETFs)
+    const taxableGainEur = !isCrypto && holding.unrealizedGain > 0 ? holding.unrealizedGain * tfsFactor : 0;
+    let availableLossPotOffsetEur = 0;
+    if (!isCrypto && taxableGainEur > 0) {
+      availableLossPotOffsetEur =
+        taxClassInfo.taxClass === 'STOCK'
+          ? totalCombinedPotForStocksEur
+          : totalOtherPotPoolEur;
+    }
+
+    const offsetUsedEur = Math.min(taxableGainEur, availableLossPotOffsetEur);
+    const taxAfterLossPotEur =
+      !isCrypto && taxableGainEur > 0
+        ? Math.max(0, taxableGainEur - offsetUsedEur) * DE_ABGELTUNG_WITH_SOLI
+        : estimatedTaxOnFullSaleEur;
+    const taxSavingsViaLossPotEur = Math.max(0, estimatedTaxOnFullSaleEur - taxAfterLossPotEur);
+
+    // Exact EUR market value of THIS winning holding trimmable at 0 € tax using the matching loss pot
+    let taxFreeTrimValueEur = 0;
+    if (!isCrypto && taxableGainEur > 1 && availableLossPotOffsetEur > 50) {
+      const taxableGainPerEurValue = taxableGainEur / Math.max(1, holding.marketValue);
+      if (taxableGainPerEurValue > 0.005) {
+        taxFreeTrimValueEur = Math.min(
+          holding.marketValue,
+          availableLossPotOffsetEur / taxableGainPerEurValue
+        );
+      }
+    }
+
+    // Build tailored German tax optimization tip for THIS individual position
+    let taxOptimizationTip: string | null = null;
+    if (!isCrypto && holding.unrealizedGain < -50) {
+      if (taxClassInfo.taxClass === 'STOCK') {
+        const ytdStockGain = Math.max(0, taxCockpit.ytdRealizedStockNet);
+        if (ytdStockGain >= 100) {
+          const refund = Math.min(ytdStockGain, Math.abs(holding.unrealizedGain)) * DE_ABGELTUNG_WITH_SOLI;
+          taxOptimizationTip = `Aktien-Verlusttopf nutzen: Verlust von ${Math.round(
+            Math.abs(holding.unrealizedGain)
+          ).toLocaleString('de-DE')} € holt bis zu ~${Math.round(refund).toLocaleString(
+            'de-DE'
+          )} € bereits gezahlte Aktien-Steuer YTD zurück oder ermöglicht steuerfreies Trimmen bei Gewinnern.`;
+        } else if (topStockWinnerHolding) {
+          const winnerGainFrac = Math.max(
+            0.05,
+            topStockWinnerHolding.unrealizedGain / Math.max(1, topStockWinnerHolding.marketValue)
+          );
+          const trimVal = Math.min(
+            topStockWinnerHolding.marketValue,
+            Math.abs(holding.unrealizedGain) / winnerGainFrac
+          );
+          taxOptimizationTip = `Aktien-Verlusttopf-Hebel: Realisierung (~${Math.round(
+            taxLossCreditEur
+          ).toLocaleString('de-DE')} € Steuervorteil) ermöglicht einen steuerfreien Teilverkauf von bis zu ~${Math.round(
+            trimVal
+          ).toLocaleString('de-DE')} € bei ${topStockWinnerHolding.security.name} (nur Aktien gegen Aktien!).`;
+        } else {
+          taxOptimizationTip = `Aktien-Verlusttopf: Realisierung sichert ~${Math.round(
+            taxLossCreditEur
+          ).toLocaleString('de-DE')} € Steuervorteil für zukünftige Aktiengewinne.`;
+        }
+      } else {
+        taxOptimizationTip = `Sonstiger Verlusttopf (ETF): Realisierung (~${Math.round(
+          taxLossCreditEur
+        ).toLocaleString('de-DE')} € Steuervorteil nach TFS) ist direkt verrechenbar mit Dividenden, Zinsen, ETF- & Aktiengewinnen.`;
+      }
+    } else if (!isCrypto && taxSavingsViaLossPotEur >= 50 && taxFreeTrimValueEur >= 200) {
+      const potSrc =
+        taxClassInfo.taxClass === 'STOCK'
+          ? topStockLossNames.length > 0
+            ? `z. B. ${topStockLossNames.slice(0, 2).join(', ')}`
+            : 'Aktien-Verlusttopf'
+          : topOtherLossNames.length > 0
+          ? `z. B. ${topOtherLossNames.slice(0, 2).join(', ')}`
+          : 'Sonstiger Verlusttopf';
+      taxOptimizationTip = `Verlusttopf-Verrechnung (${potSrc}): Bis zu ${Math.round(
+        taxFreeTrimValueEur
+      ).toLocaleString('de-DE')} € dieser Position lassen sich aktuell komplett steuerfrei verkaufen/trimmen (Steuerersparnis ~${Math.round(
+        taxSavingsViaLossPotEur
+      ).toLocaleString('de-DE')} €).`;
+    } else if (isCrypto && cryptoDaysToNextUnlock != null && cryptoDaysToNextUnlock <= 90) {
+      taxOptimizationTip = `§ 23 EStG Countdown: Nächste Krypto-Tranche wird in ${cryptoDaysToNextUnlock} Tagen (${cryptoNextUnlockDate}) zu 100 % steuerfrei — Verkauf unbedingt aufschieben!`;
+    } else if (isCrypto && (cryptoTaxFreeSharePct ?? 0) >= 99) {
+      taxOptimizationTip =
+        '100 % steuerfrei nach § 23 EStG (> 1 Jahr Haltedauer) — Rebalancing oder Gewinnmitnahme jederzeit ohne Steuerabzug möglich.';
+    }
+
     const taxImpact: HoldingTaxImpact = {
       taxClass: taxClassInfo.taxClass,
       taxClassLabel: taxClassInfo.taxClassLabel,
@@ -273,6 +429,11 @@ export function evaluatePortfolioHoldings(
       netProceedsAfterTaxEur,
       taxDragPctOfValue,
       reinvestmentHurdlePct,
+      availableLossPotOffsetEur,
+      taxAfterLossPotEur,
+      taxSavingsViaLossPotEur,
+      taxFreeTrimValueEur,
+      taxOptimizationTip,
       cryptoTaxFreeSharePct,
       cryptoNextUnlockDate,
       cryptoDaysToNextUnlock,
@@ -290,12 +451,20 @@ export function evaluatePortfolioHoldings(
       f?.analystRating === 'StrongSell' ||
       (f?.targetUpsidePct != null && f.targetUpsidePct <= -10);
 
-    // 3. Tax-Aware Portfolio Manager Holding Verdict
+    // 3. Tax-Aware Portfolio Manager Holding Verdict (factoring in matching loss pots!)
     let holdingAction: HoldingAction = 'CORE_HOLD';
     let holdingActionLabel = 'Halten (Kern)';
     let holdingActionReason = '';
 
-    const hasHeavyTaxLock = taxDragPctOfValue >= 7.5 || reinvestmentHurdlePct >= 8.5;
+    // Effective hurdle AFTER using available matching loss pot!
+    const effTaxFracAfterPot =
+      holding.marketValue > 0 ? Math.min(0.49, taxAfterLossPotEur / holding.marketValue) : 0;
+    const effHurdleAfterPotPct =
+      effTaxFracAfterPot > 0 ? (effTaxFracAfterPot / (1 - effTaxFracAfterPot)) * 100 : 0;
+
+    const hasHeavyTaxLockGross = taxDragPctOfValue >= 7.5 || reinvestmentHurdlePct >= 8.5;
+    const lossPotUnlocksSale = hasHeavyTaxLockGross && effHurdleAfterPotPct < 4.5 && taxSavingsViaLossPotEur >= 100;
+    const hasHeavyTaxLock = hasHeavyTaxLockGross && !lossPotUnlocksSale;
     const cryptoNearUnlock =
       isCrypto && cryptoDaysToNextUnlock != null && cryptoDaysToNextUnlock <= 90;
 
@@ -314,6 +483,10 @@ export function evaluatePortfolioHoldings(
           ? `Schwacher Gesamt-Score (${base.compositeScore}/100) + steuerlicher Verlusttopf-Vorteil (~${Math.round(
               taxLossCreditEur
             )} € Steuergutschrift) — ideal für Tax-Loss Harvesting & Umschichtung.`
+          : lossPotUnlocksSale
+          ? `Schwacher Gesamt-Score (${base.compositeScore}/100) — durch Verrechnung mit deinem Verlusttopf lässt sich der Ausstieg fast steuerfrei umsetzen (Steuerersparnis ~${Math.round(
+              taxSavingsViaLossPotEur
+            )} €).`
           : `Deutliche fundamentale/technische Schwäche (${base.compositeScore}/100) überwiegt die Steuerlast (~${Math.round(
               estimatedTaxOnFullSaleEur
             )} €, Hürde +${reinvestmentHurdlePct.toFixed(1)} %).`;
@@ -327,9 +500,13 @@ export function evaluatePortfolioHoldings(
         holdingActionLabel = 'Steuer-Halten';
         holdingActionReason = `Bewertung/Trend angeschlagen (${base.compositeScore}/100), aber Verkauf kostet ~${Math.round(
           estimatedTaxOnFullSaleEur
-        )} € Steuer (Reinvestitions-Hürde +${reinvestmentHurdlePct.toFixed(
-          1
-        )} %) — eher laufen lassen oder über Neugeld verwässern.`;
+        )} € Steuer (Hürde +${reinvestmentHurdlePct.toFixed(1)} %)${
+          taxFreeTrimValueEur >= 500
+            ? ` — über deinen Verlusttopf wären aber bis zu ~${Math.round(
+                taxFreeTrimValueEur
+              ).toLocaleString('de-DE')} € steuerfrei trimmbar.`
+            : ' — eher laufen lassen oder über Neugeld verwässern.'
+        }`;
       } else {
         holdingAction = 'SELL_CANDIDATE';
         holdingActionLabel = 'Verkauf prüfen';
@@ -337,7 +514,11 @@ export function evaluatePortfolioHoldings(
           taxLossCreditEur >= 30
             ? `Schwaches Chance-Risiko-Profil (${base.compositeScore}/100) im Buchverlust — Verkauf aktiviert ~${Math.round(
                 taxLossCreditEur
-              )} € Steuervorteil für bessere Alternativen.`
+              )} € Steuervorteil (${taxClassInfo.taxClass === 'STOCK' ? 'Aktien-Topf' : 'Sonstiger Topf'}).`
+            : lossPotUnlocksSale
+            ? `Angeschlagen (${base.compositeScore}/100) — dank Verrechnung mit deinem Verlusttopf (~${Math.round(
+                taxSavingsViaLossPotEur
+              )} € Steuerersparnis) ohne hohe Steuerfalle umschichtbar!`
             : analystBearish
             ? `Schwacher Score (${base.compositeScore}/100) & skeptischer Analystenkonsens bei geringer Steuerlast (Hürde nur +${reinvestmentHurdlePct.toFixed(
                 1
@@ -356,10 +537,18 @@ export function evaluatePortfolioHoldings(
         ? `Klumpenrisiko: Einzelaktie macht ${portfolioWeightPct.toFixed(
             1
           )} % deines Gesamtdepots aus!${
-            hasHeavyTaxLock
+            taxFreeTrimValueEur >= 500
+              ? ` Steuer-Tipp: Durch Verrechnung mit deinem Verlusttopf (${
+                  topStockLossNames.length > 0 ? topStockLossNames.slice(0, 2).join(', ') : 'Aktien-Topf'
+                }) kannst du sofort bis zu ~${Math.round(taxFreeTrimValueEur).toLocaleString(
+                  'de-DE'
+                )} € komplett steuerfrei abbauen (~${Math.round(taxSavingsViaLossPotEur).toLocaleString(
+                  'de-DE'
+                )} € Steuer gespart).`
+              : hasHeavyTaxLockGross
               ? ` Wegen hoher Steuerlast (Hürde +${reinvestmentHurdlePct.toFixed(
                   1
-                )} %) vorrangig über neue Sparraten verwässern oder gezielt gegen Verlusttopf-Positionen teilverkaufen.`
+                )} %) vorrangig über neue Sparraten verwässern.`
               : ' Teilgewinnmitnahme / Rebalancing auf ~5–7 % Zielgewicht reduziert Einzelrisiko spürbar.'
           }`
         : `Kurzfristig überhitzt (RSI ${base.technicals.rsi14?.toFixed(
@@ -394,20 +583,8 @@ export function evaluatePortfolioHoldings(
     }
 
     // Override entryStrategy with portfolio-holder-specific tax-aware action advice!
-    const holderStrategy = `${holdingActionReason} ${
-      taxImpact.estimatedTaxOnFullSaleEur > 50
-        ? `Steuer-Check bei Vollverkauf: ~${Math.round(
-            taxImpact.estimatedTaxOnFullSaleEur
-          ).toLocaleString('de-DE')} € (${taxImpact.taxClassLabel}, Reinvestitions-Hürde +${taxImpact.reinvestmentHurdlePct.toFixed(
-            1
-          )} %).`
-        : taxImpact.taxLossCreditEur > 30
-        ? `Steuer-Check: Buchverlust bietet ~${Math.round(
-            taxImpact.taxLossCreditEur
-          ).toLocaleString('de-DE')} € steuerliches Verrechnungspotenzial (${taxImpact.taxClassLabel}).`
-        : isCrypto && (taxImpact.cryptoTaxFreeSharePct ?? 0) >= 99
-        ? 'Steuer-Check: 100 % steuerfrei veräußerbar (> 1 Jahr Haltedauer nach § 23 EStG).'
-        : ''
+    const holderStrategy = `${holdingActionReason}${
+      taxOptimizationTip ? ` ${taxOptimizationTip}` : ''
     }`.trim();
 
     evaluations.push({
@@ -513,8 +690,115 @@ export function evaluatePortfolioHoldings(
     (e) => e.isEtf && e.fundamentals?.terPct != null && e.fundamentals.terPct > 0.45
   );
 
+  // Compute Portfolio-Level Tax Optimization Summary (Verlusttöpfe + Tax-Neutral Pair-Trade!)
+  const totalPotentialTaxShieldEur =
+    (totalStockPotPoolEur + totalOtherPotPoolEur) * DE_ABGELTUNG_WITH_SOLI;
+
+  const ytdStockRefund =
+    taxCockpit.ytdRealizedStockNet > 50 && harvestableStockLossEur > 50
+      ? Math.min(taxCockpit.ytdRealizedStockNet, harvestableStockLossEur) * DE_ABGELTUNG_WITH_SOLI
+      : 0;
+  const ytdOtherTaxableAboveFreibetrag = Math.max(
+    0,
+    taxCockpit.ytdDividendsTaxable +
+      taxCockpit.ytdInterestGross +
+      Math.max(0, taxCockpit.ytdRealizedOtherNet) -
+      1000
+  );
+  const ytdOtherRefund =
+    ytdOtherTaxableAboveFreibetrag > 50 && harvestableOtherLossTaxableEur > 50
+      ? Math.min(ytdOtherTaxableAboveFreibetrag, harvestableOtherLossTaxableEur) *
+        DE_ABGELTUNG_WITH_SOLI
+      : 0;
+  const immediateYtdRefundPotentialEur = ytdStockRefund + ytdOtherRefund;
+
+  // Best tax-neutral pair trade: pair overweight/trim/tax-locked winner with matching loss pot!
+  const pairWinnerCandidate =
+    evaluations.find(
+      (e) =>
+        (e.holdingAction === 'TRIM_REBALANCE' || e.holdingAction === 'TAX_LOCKED_HOLD') &&
+        e.taxImpact.taxFreeTrimValueEur >= 300
+    ) ??
+    evaluations.find(
+      (e) => !e.isEtf && !e.isCrypto && e.taxImpact.taxFreeTrimValueEur >= 500
+    ) ??
+    evaluations.find((e) => e.taxImpact.taxFreeTrimValueEur >= 500) ??
+    null;
+
+  const suggestedPairTrade: PortfolioTaxOptimizationSummary['suggestedPairTrade'] =
+    pairWinnerCandidate && pairWinnerCandidate.taxImpact.taxSavingsViaLossPotEur >= 50
+      ? {
+          winnerName: pairWinnerCandidate.security.name,
+          winnerWeightPct: pairWinnerCandidate.portfolioWeightPct,
+          taxFreeTrimValueEur: pairWinnerCandidate.taxImpact.taxFreeTrimValueEur,
+          taxSavedEur: pairWinnerCandidate.taxImpact.taxSavingsViaLossPotEur,
+          potLabel:
+            pairWinnerCandidate.taxImpact.taxClass === 'STOCK'
+              ? 'Aktien-Verlusttopf'
+              : 'Sonstiger Verlusttopf',
+          loserNames:
+            pairWinnerCandidate.taxImpact.taxClass === 'STOCK'
+              ? topStockLossNames.length > 0
+                ? topStockLossNames
+                : topOtherLossNames
+              : topOtherLossNames,
+        }
+      : null;
+
+  const taxOptimization: PortfolioTaxOptimizationSummary = {
+    existingStockLossPotEur,
+    existingOtherLossPotEur,
+    harvestableStockLossEur,
+    harvestableOtherLossTaxableEur,
+    totalPotentialTaxShieldEur,
+    immediateYtdRefundPotentialEur,
+    lossCandidateUuids: taxCockpit.lossCandidates.map((c) => c.securityUuid),
+    topStockLossNames,
+    topOtherLossNames,
+    suggestedPairTrade,
+  };
+
   // Build crisp, high-signal CIO Insights (what an institutional PM checks first)
   const cioInsights: PortfolioResearchSummary['cioInsights'] = [];
+
+  // ALWAYS surface concrete German Tax-Loss Optimization when real loss pots exist!
+  if (totalPotentialTaxShieldEur >= 40) {
+    const parts: string[] = [];
+    if (totalStockPotPoolEur >= 50) {
+      parts.push(
+        `Aktien-Topf: ${Math.round(totalStockPotPoolEur).toLocaleString('de-DE')} €${
+          topStockLossNames.length > 0 ? ` (${topStockLossNames.slice(0, 2).join(', ')})` : ''
+        }`
+      );
+    }
+    if (totalOtherPotPoolEur >= 50) {
+      parts.push(
+        `Sonst. Topf: ${Math.round(totalOtherPotPoolEur).toLocaleString('de-DE')} €${
+          topOtherLossNames.length > 0 ? ` (${topOtherLossNames.slice(0, 2).join(', ')})` : ''
+        }`
+      );
+    }
+    const actionLine = suggestedPairTrade
+      ? ` → Damit lassen sich bis zu ${Math.round(
+          suggestedPairTrade.taxFreeTrimValueEur
+        ).toLocaleString('de-DE')} € bei ${
+          suggestedPairTrade.winnerName
+        } komplett steuerfrei trimmen (~${Math.round(
+          suggestedPairTrade.taxSavedEur
+        ).toLocaleString('de-DE')} € Steuer gespart).`
+      : immediateYtdRefundPotentialEur >= 50
+      ? ` → Sofortige Steuererstattung YTD von ~${Math.round(
+          immediateYtdRefundPotentialEur
+        ).toLocaleString('de-DE')} € vor dem 31.12. möglich.`
+      : '';
+    cioInsights.push({
+      tone: 'positive',
+      title: `Steueroptimierung: ~${Math.round(totalPotentialTaxShieldEur).toLocaleString(
+        'de-DE'
+      )} € Verlusttopf-Potenzial`,
+      detail: `${parts.join(' · ')}.${actionLine}`,
+    });
+  }
 
   if (sellCandidates.length > 0) {
     const names = sellCandidates
@@ -615,6 +899,7 @@ export function evaluatePortfolioHoldings(
       addCandidates,
       sellCandidatesTotalValueEur,
       harvestableTaxCreditFromSellsEur,
+      taxOptimization,
       overweightSingleStocks,
       overheatedCount,
       downtrendCount,
