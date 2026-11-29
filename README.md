@@ -8,7 +8,7 @@ A fast, privacy-first web frontend and installable Progressive Web App (PWA) for
 
 - **Zero backend storage:** There is no server-side database, user account system, or file upload. Your `.xml` / `.portfolio` file is parsed in memory in your browser and cached only in your device's local **IndexedDB**.
 - **Read-only on your source file:** Live quote updates and ETF look-through refreshes are stored as local IndexedDB overlays and never modify your original file or Dropbox copy.
-- **Privacy-preserving live endpoints:** When you optionally trigger **Live Quote Updates** or **Live ETF Look-Through**, only **public security identifiers** (ISIN, ticker symbol, or CoinGecko ID) are queried — never share counts, balances, transactions, or personal data.
+- **Privacy-preserving live endpoints:** When you optionally trigger **Live Quote Updates**, **Live ETF Look-Through**, or **Fundamentals & Analyst Consensus**, only **public security identifiers** (ISIN, ticker symbol, company name, or CoinGecko ID) are queried — never share counts, balances, transactions, or personal data.
 - **Built-in Privacy Mode:** One-tap toggle in the header masks all monetary amounts across every dashboard and modal.
 
 ---
@@ -24,7 +24,7 @@ A fast, privacy-first web frontend and installable Progressive Web App (PWA) for
 ### Sync & Offline PWA
 - **Local import** via file picker (`.xml` or `.portfolio`).
 - **100 % client-side Dropbox OAuth2 PKCE** with folder browser and 1-tap refresh.
-- **Installable PWA** (`vite-plugin-pwa`) for Android, iOS, and desktop with offline caching via IndexedDB.
+- **Installable PWA** (`vite-plugin-pwa`) for Android, iOS, and desktop with offline caching via IndexedDB and automatic background update + reload (`skipWaiting` / `clientsClaim` / `controllerchange`).
 
 ### Live Market Data & ETF Look-Through
 - **Multi-Year Live Quote Update (`Kurse` button):** Fills all missing daily closing bars from your file's last date up to today — not just the latest spot price:
@@ -40,19 +40,25 @@ A fast, privacy-first web frontend and installable Progressive Web App (PWA) for
 
 ### Dashboards & Institutional-Grade Analytics
 - **Übersicht (Overview):** Total wealth, securities vs. cash split, TTWROR (cumulative & p.a.), XIRR/IZF, day change, interactive wealth vs. invested-capital chart across `1M / 3M / 6M / YTD / 1J / 3J / 5J / Max`.
-- **Holdings:** Searchable & sortable open/closed positions with FIFO average price, unrealized/realized gains, per-holding XIRR, and a **Security Detail Modal** showing historical price chart, Buy/Sell markers, FIFO average line, and transaction log.
+- **Holdings:** Searchable & sortable open/closed positions with FIFO average price, unrealized/realized gains, **XIRR inkl. & exkl. Dividenden (p.a.)**, **active sort-metric highlight** directly on each row, 1-tap deep link to **Investment-Research & Steuer-Check**, and a **Security Detail Modal** showing historical price chart, Buy/Sell markers plotted at actual execution prices, FIFO average line, and transaction log.
+- **Research (`Mein Depot` & `Watchlist`):**
+  - **6-Pillar Institutional Scoring Model (0–100):** Evaluates both your **existing portfolio holdings** (stocks, ETFs, crypto) and **Portfolio Performance watchlists** across **Valuation (25 %)**, **Quality & Moat (20 %)**, **Technicals & Entry Timing (20 %)**, **Growth (15 %)**, **Wall Street Consensus & Earnings Radar (10 %)**, and **Risk & Portfolio Fit (10 %)** — using weekly log-return correlation and direct + indirect ETF overlap.
+  - **Direct Browser Fundamentals & Consensus:** Multi-tier TradingView Scanner (CORS `text/plain`, supporting primary tickers, European/German regional exchange suffixes like `.TG`/`.DE`/`.MU`, and diacritic-folded company search) + extraETF CORS for ETFs + `/api/fundamentals` fallback.
+  - **Continuous Red → Yellow → Green Gradient Engine:** All 24 fundamental, technical, analyst, and portfolio-fit metrics are colored along a calibrated dark-mode HSL gradient based on financial direction (lower-is-better, higher-is-better, or sweet-spot).
+  - **CIO Portfolio Summary & German Tax-Aware Sell/Trim Engine:** Capital-weighted depot score, harmonic portfolio P/E, weighted ROIC & revenue growth, capital-weighted 12M analyst upside (€ & %), portfolio-level earnings exposure (≤ 14 days), single-stock concentration alerts (`≥ 8 %`), **German tax & loss-pot optimization (§ 20 Abs. 6 EStG / § 23 EStG)** with reinvestment hurdle, `Aktien-Topf` vs. `Sonstiger Topf` matching, tax-free trim amounts, and concrete pair-trade suggestions.
 - **ETF-Vergleich (Benchmarking):** Compare your portfolio against any ETF/security in your file using TTWROR and cashflow-matched **What-If XIRR**, plus Beta, Correlation, and Up/Down Capture.
 - **Analyse (Deep Analytics & Pro Audit):**
-  - **Risiko:** Sharpe, Sortino, Calmar, Max Drawdown & duration, Underwater Drawdown chart, Monthly Returns Heatmap, Rolling 1Y/3Y/5Y returns.
+  - **Risiko:** Sharpe, Sortino, Calmar, Max Drawdown & duration, Underwater Drawdown chart, Monthly Returns Heatmap, Rolling 1Y/3Y/5Y returns, and **Euler Risk Parity** + VaR/CVaR.
   - **Cash & Real:** Securities-only vs. total portfolio cash drag, capital velocity, German deferred tax & Destatis CPI real-return estimate.
-  - **Attribution:** Gain/loss contributors, concentration (HHI & effective positions), correlation matrix (with single-day quote glitch sanitization), Closed-Position Post-Mortem.
+  - **Attribution:** Gain/loss contributors, concentration (HHI & effective positions), weekly log-return correlation matrix, Closed-Position Post-Mortem.
   - **Durchleuchtung:** True asset class, region, currency, sector, and single-stock overlap exposure across ETFs + direct stocks + manual overrides.
-  - **Sleeves & TER:** ETF vs. Single Stocks vs. Crypto sleeves, Stock-Picking Scorecard (unweighted & capital-weighted Alpha), hidden ETF TER drag, redundant index detector, idle cash / APY audit, and **Euler Risk Parity** + VaR/CVaR.
-  - **Steuer-Cockpit (DE):** § 23 EStG 365-day FIFO crypto tax-free countdown, YTD Sparer-Pauschbetrag utilization, Tax-Loss Harvesting by Aktien-/Sonstiger-Topf, and January Vorabpauschale estimate per depot.
-  - **Prognose & FI:** Deterministic Monte Carlo wealth projection & Financial Independence calculator.
+  - **Sleeves & TER:** ETF vs. Single Stocks vs. Crypto sleeves, Stock-Picking Scorecard (unweighted & capital-weighted Alpha), hidden ETF TER drag, redundant index detector, idle cash / APY audit.
+  - **Steuer-Cockpit (DE):** § 23 EStG 365-day FIFO crypto tax-free countdown, YTD Sparer-Pauschbetrag utilization, Tax-Loss Harvesting by Aktien-/Sonstiger-Topf, and January Vorabpauschale estimate per depot (2026 BMF Basiszins `3.20 %`).
+  - **Prognose & FI:** Geometric Brownian Motion Monte Carlo wealth projection & net-of-tax Financial Independence (SWR) calculator.
 - **Allokation & Rebalancing:** Taxonomy breakdowns and interactive target-weight rebalancing calculator.
-- **Dividenden:** Yearly/monthly dividend & interest income charts and top payers.
+- **Dividenden:** Yearly/monthly dividend & interest income charts and top payers (with Yield on Cost).
 - **Eigene Dashboards:** Extensible widget registry to compose and persist custom dashboard layouts.
+- **Full Info-Tooltip Coverage (`InfoTip`):** Every calculated metric across all dashboards includes an interactive `i` explanation modal with definitions, formulas, and benchmarks.
 
 ---
 
@@ -70,6 +76,7 @@ A fast, privacy-first web frontend and installable Progressive Web App (PWA) for
 ```text
 ├── functions/api/
 │   ├── etf-info.ts            # Cloudflare Pages Function: ETF look-through + swap twin resolver
+│   ├── fundamentals.ts        # Cloudflare Pages Function: TradingView + Yahoo + extraETF fallback
 │   └── quotes.ts              # Cloudflare Pages Function: ING-DiBa + Yahoo historical quotes
 ├── proto/
 │   └── client.proto           # Official Portfolio Performance Protobuf schema
@@ -89,6 +96,11 @@ A fast, privacy-first web frontend and installable Progressive Web App (PWA) for
 │   │   ├── proAudit.ts        # Sleeves, alpha scorecard, TER audit, DE tax cockpit, risk parity
 │   │   ├── lookthrough.ts     # ETF & stock look-through engine + offline fallback catalog
 │   │   ├── etfDataMapper.ts   # extraETF mapper, company canonicalization, swap physical twins
+│   │   ├── watchlistAdvisor.ts  # 6-pillar technical, fundamental & portfolio-fit research engine
+│   │   ├── portfolioAdvisor.ts  # Tax-aware holdings CIO summary, loss-pot matching & pair trades
+│   │   ├── fundamentalsClient.ts# Direct browser TradingView/extraETF CORS client + proxy fallback
+│   │   ├── fundamentalsMapper.ts# Regional ticker mapping, diacritic folding & row scoring
+│   │   ├── metricColor.ts       # Continuous red -> yellow -> green HSL metric gradient engine
 │   │   ├── quoteUpdater.ts    # Multi-tier live & historical quote updater
 │   │   └── quoteMapper.ts     # ING-DiBa, Yahoo Finance, extraETF & Tradegate mappers
 │   ├── storage/
@@ -152,7 +164,7 @@ To sync your `.xml` or `.portfolio` file directly from Dropbox (100 % client-sid
 
 ### Option 1: Cloudflare Pages (Recommended — Free Tier)
 
-Cloudflare Pages hosts the static PWA **and** automatically deploys the serverless endpoints in `functions/api/` (`/api/quotes` and `/api/etf-info`).
+Cloudflare Pages hosts the static PWA **and** automatically deploys the serverless endpoints in `functions/api/` (`/api/quotes`, `/api/etf-info`, and `/api/fundamentals`).
 
 1. Push this repository to GitHub (keep `.portfolio` / `.xml` files out of Git — they are already in `.gitignore`).
 2. In the **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**, select your repository:
@@ -179,7 +191,7 @@ docker run -p 8080:8080 portfolio-dashboard
 - **Android (Chrome):** Open your deployed HTTPS URL → tap `⋮` → **Add to Home screen / Install app**.
 - **iOS (Safari):** Open your deployed HTTPS URL → tap **Share** → **Add to Home Screen**.
 
-When a new version is deployed, the PWA updates automatically in the background (open → close completely → reopen to activate the latest release).
+When a new version is deployed, the PWA updates and reloads automatically on the next visit/focus (`skipWaiting` + `clientsClaim` + `controllerchange`).
 
 ---
 
