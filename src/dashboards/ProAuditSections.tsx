@@ -937,12 +937,12 @@ export function RiskParityAndVarBlock({
               const stabilizer = p.riskToWeightRatio <= 0.75;
               return (
                 <div key={p.securityUuid} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className="font-medium text-slate-100 truncate">{p.name}</span>
                       {amplifier && (
                         <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px] font-semibold shrink-0">
-                          {p.riskToWeightRatio.toFixed(1)}× Risiko-Hebel
+                          {p.riskToWeightRatio.toFixed(1)}× Hebel
                         </span>
                       )}
                       {stabilizer && (
@@ -951,9 +951,9 @@ export function RiskParityAndVarBlock({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-3 shrink-0 tabular-nums text-[11px]">
+                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 tabular-nums text-[11px]">
                       <span className="text-slate-400">Gewicht {p.capitalWeightPct.toFixed(1)} %</span>
-                      <span className="font-bold text-rose-300 w-20 text-right">
+                      <span className="font-bold text-rose-300 sm:w-20 text-right">
                         Risiko {p.riskSharePct.toFixed(1)} %
                       </span>
                     </div>

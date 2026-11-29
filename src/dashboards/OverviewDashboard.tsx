@@ -52,7 +52,7 @@ export function OverviewDashboard({
   return (
     <div className="space-y-4">
       {/* Hero Net Worth Card */}
-      <section className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50 border border-slate-800/90 p-5 space-y-4">
+      <section className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50 border border-slate-800/90 p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs text-slate-400">
@@ -65,7 +65,7 @@ export function OverviewDashboard({
               <span className="text-slate-600">•</span>
               <span>Stand {formatShortDate(snapshot.asOfDate)}</span>
             </div>
-            <div className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white tabular-nums">
+            <div className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white tabular-nums">
               {formatCurrency(perf.totalValue, ccy, privacyMode)}
             </div>
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -136,10 +136,10 @@ export function OverviewDashboard({
               />
               <YAxis
                 domain={['auto', 'auto']}
-                tick={{ fill: '#64748b', fontSize: 11 }}
+                tick={{ fill: '#64748b', fontSize: 10 }}
                 tickLine={false}
                 axisLine={false}
-                width={64}
+                width={52}
                 tickFormatter={(v: number) =>
                   chartMode === 'ttwror'
                     ? `${v.toFixed(0)}%`

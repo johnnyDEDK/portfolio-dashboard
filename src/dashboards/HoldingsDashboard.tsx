@@ -62,7 +62,7 @@ export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardPr
     <div className="space-y-4">
       {/* Controls */}
       <div className="space-y-2.5">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
@@ -73,7 +73,7 @@ export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardPr
               className="w-full rounded-xl bg-slate-900 border border-slate-800 pl-10 pr-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
             />
           </div>
-          <div className="inline-flex rounded-xl bg-slate-900 border border-slate-800 p-1 shrink-0">
+          <div className="grid grid-cols-2 sm:inline-flex rounded-xl bg-slate-900 border border-slate-800 p-1 shrink-0">
             <button
               type="button"
               onClick={() => setShowClosed(false)}
@@ -95,9 +95,9 @@ export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardPr
           </div>
         </div>
 
-        {/* Sort chips */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        {/* Sort chips — wraps cleanly on mobile */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
                 ['marketValue', 'Wert'],

@@ -193,49 +193,52 @@ export function DividendsDashboard({ snapshot, privacyMode }: DividendsDashboard
         )}
 
         {view === 'heatmap' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="text-slate-400">
-                  <th className="text-left py-2 pr-2 font-semibold">Jahr</th>
-                  {MONTH_NAMES_SHORT.map((m) => (
-                    <th key={m} className="text-center py-2 px-1 font-medium">
-                      {m}
-                    </th>
-                  ))}
-                  <th className="text-right py-2 pl-2 font-semibold">Summe</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 tabular-nums">
-                {last5Years.map((y) => (
-                  <tr key={y.year}>
-                    <td className="py-2 pr-2 font-bold text-slate-200">{y.year}</td>
-                    {y.byMonth.map((val, idx) => {
-                      const intensity = val > 0 ? Math.max(0.15, Math.min(1, val / maxMonthVal)) : 0;
-                      return (
-                        <td key={idx} className="p-1 text-center">
-                          <div
-                            className="rounded-md py-1.5 px-1 text-[11px] font-medium"
-                            style={{
-                              backgroundColor:
-                                intensity > 0
-                                  ? `rgba(16, 185, 129, ${(intensity * 0.55).toFixed(2)})`
-                                  : 'rgba(15, 23, 42, 0.5)',
-                              color: intensity > 0.3 ? '#ecfdf5' : '#64748b',
-                            }}
-                          >
-                            {val > 0 ? (privacyMode ? '•' : Math.round(val)) : '–'}
-                          </div>
-                        </td>
-                      );
-                    })}
-                    <td className="py-2 pl-2 text-right font-bold text-emerald-400">
-                      {formatCurrency(y.net, ccy, privacyMode, { decimals: 0 })}
-                    </td>
+          <div className="space-y-1">
+            <div className="sm:hidden text-[11px] text-slate-500 text-right">← seitlich wischen →</div>
+            <div className="overflow-x-auto -mx-1 px-1">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="text-slate-400">
+                    <th className="sticky left-0 z-10 bg-slate-900 text-left py-2 pr-2 font-semibold">Jahr</th>
+                    {MONTH_NAMES_SHORT.map((m) => (
+                      <th key={m} className="text-center py-2 px-1 font-medium">
+                        {m}
+                      </th>
+                    ))}
+                    <th className="text-right py-2 pl-2 font-semibold">Summe</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 tabular-nums">
+                  {last5Years.map((y) => (
+                    <tr key={y.year}>
+                      <td className="sticky left-0 z-10 bg-slate-900 py-2 pr-2 font-bold text-slate-200">{y.year}</td>
+                      {y.byMonth.map((val, idx) => {
+                        const intensity = val > 0 ? Math.max(0.15, Math.min(1, val / maxMonthVal)) : 0;
+                        return (
+                          <td key={idx} className="p-1 text-center">
+                            <div
+                              className="rounded-md py-1.5 px-1 text-[11px] font-medium"
+                              style={{
+                                backgroundColor:
+                                  intensity > 0
+                                    ? `rgba(16, 185, 129, ${(intensity * 0.55).toFixed(2)})`
+                                    : 'rgba(15, 23, 42, 0.5)',
+                                color: intensity > 0.3 ? '#ecfdf5' : '#64748b',
+                              }}
+                            >
+                              {val > 0 ? (privacyMode ? '•' : Math.round(val)) : '–'}
+                            </div>
+                          </td>
+                        );
+                      })}
+                      <td className="py-2 pl-2 text-right font-bold text-emerald-400">
+                        {formatCurrency(y.net, ccy, privacyMode, { decimals: 0 })}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </section>

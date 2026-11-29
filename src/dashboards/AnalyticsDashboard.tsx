@@ -61,17 +61,21 @@ export function AnalyticsDashboard({ snapshot, privacyMode }: AnalyticsDashboard
 
   return (
     <div className="space-y-4">
-      {/* Sub-navigation pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+      {/* Sub-navigation pills — wraps cleanly on mobile so all 7 sections are immediately visible */}
+      <div
+        role="tablist"
+        aria-label="Analyse-Bereiche"
+        className="flex flex-wrap items-center gap-1.5"
+      >
         {(
           [
-            ['risk', 'Risiko & Konstanz', ShieldAlert],
-            ['cash', 'Cash & Steuern', Wallet],
-            ['attribution', 'Attribution & Korrelation', Target],
+            ['risk', 'Risiko', ShieldAlert],
+            ['cash', 'Cash & Real', Wallet],
+            ['attribution', 'Attribution', Target],
             ['lookthrough', 'Durchleuchtung', Layers],
-            ['sleeves', 'Sleeves & Audit', Award],
+            ['sleeves', 'Sleeves & TER', Award],
             ['tax', 'Steuer-Cockpit', Receipt],
-            ['forecast', 'Prognose & Stress', Sparkles],
+            ['forecast', 'Prognose & FI', Sparkles],
           ] as const
         ).map(([id, label, Icon]) => {
           const active = subTab === id;
@@ -79,14 +83,16 @@ export function AnalyticsDashboard({ snapshot, privacyMode }: AnalyticsDashboard
             <button
               key={id}
               type="button"
+              role="tab"
+              aria-selected={active}
               onClick={() => setSubTab(id)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs font-semibold transition-colors ${
                 active
                   ? 'bg-indigo-500 text-white shadow-sm shadow-indigo-500/30'
                   : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               {label}
             </button>
           );
@@ -312,11 +318,12 @@ function RiskSection({
             </p>
           </div>
         </div>
-        <div className="overflow-x-auto">
+        <div className="sm:hidden text-[11px] text-slate-500 text-right">← seitlich wischen →</div>
+        <div className="overflow-x-auto -mx-1 px-1">
           <table className="w-full text-[11px] border-collapse">
             <thead>
               <tr className="text-slate-400">
-                <th className="text-left py-2 pr-2 font-semibold">Jahr</th>
+                <th className="sticky left-0 z-10 bg-slate-900 text-left py-2 pr-2 font-semibold">Jahr</th>
                 {MONTH_NAMES_SHORT.map((m) => (
                   <th key={m} className="text-center py-2 px-1 font-medium">
                     {m}
@@ -328,7 +335,7 @@ function RiskSection({
             <tbody className="divide-y divide-slate-800/60 tabular-nums">
               {r.monthlyHeatmap.map((row) => (
                 <tr key={row.year}>
-                  <td className="py-1.5 pr-2 font-bold text-slate-200">{row.year}</td>
+                  <td className="sticky left-0 z-10 bg-slate-900 py-1.5 pr-2 font-bold text-slate-200">{row.year}</td>
                   {row.months.map((val, idx) => {
                     if (val == null) {
                       return (
@@ -924,11 +931,12 @@ function AttributionSection({
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="sm:hidden text-[11px] text-slate-500 text-right">← seitlich wischen →</div>
+          <div className="overflow-x-auto -mx-1 px-1">
             <table className="w-full text-[10px] border-collapse">
               <thead>
                 <tr>
-                  <th className="p-1 text-left text-slate-500" />
+                  <th className="sticky left-0 z-10 bg-slate-900 p-1 text-left text-slate-500" />
                   {attr.correlation.shortLabels.map((_, idx) => (
                     <th
                       key={idx}
@@ -944,7 +952,7 @@ function AttributionSection({
                 {attr.correlation.matrix.map((row, i) => (
                   <tr key={i}>
                     <td
-                      className="py-1 pr-2 text-slate-300 font-medium whitespace-nowrap"
+                      className="sticky left-0 z-10 bg-slate-900 py-1 pr-2 text-slate-300 font-medium whitespace-nowrap"
                       title={attr.correlation.labels[i]}
                     >
                       <span className="text-slate-500 mr-1">#{i + 1}</span>

@@ -315,7 +315,7 @@ export function App() {
         )}
 
         {/* Active Dashboard View */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-3.5 sm:px-6 py-4 pb-24 md:pb-8">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-3.5 sm:py-4 pb-24 md:pb-8">
           {!snapshot ? (
             <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-10 text-center space-y-4 mt-8">
               <h2 className="text-lg font-bold text-white">Willkommen im Portfolio Dashboard</h2>
@@ -377,7 +377,7 @@ export function App() {
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800/90 px-1.5 pt-1.5 pb-safe">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800/90 px-1 pt-1 pb-safe">
         <div className="grid grid-cols-6 gap-0.5">
           {NAV_ITEMS.filter((item) => item.mobileBottom).map((item) => {
             const Icon = item.icon;
@@ -387,10 +387,15 @@ export function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
-                  active ? 'text-indigo-400' : 'text-slate-500 hover:text-slate-300'
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
+                  active
+                    ? 'text-indigo-400 bg-indigo-500/10'
+                    : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
+                {active && (
+                  <span className="absolute top-0.5 w-5 h-0.5 rounded-full bg-indigo-400" />
+                )}
                 <Icon className="w-5 h-5" />
                 <span className="text-[10px] font-semibold leading-tight truncate max-w-full">
                   {item.shortLabel}

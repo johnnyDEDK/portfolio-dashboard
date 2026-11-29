@@ -73,9 +73,9 @@ export function AllocationDashboard({ snapshot, privacyMode }: AllocationDashboa
 
   return (
     <div className="space-y-4">
-      {/* Taxonomy selector pills */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+      {/* Taxonomy selector pills — wraps cleanly on mobile */}
+      <div className="flex items-start justify-between gap-2 flex-wrap">
+        <div className="flex flex-wrap items-center gap-1.5">
           {snapshot.allocations.map((tax) => (
             <button
               key={tax.taxonomyId}
