@@ -14,6 +14,8 @@ export interface Security {
   isin?: string;
   tickerSymbol?: string;
   wkn?: string;
+  feed?: string;
+  coinGeckoId?: string;
   note?: string;
   isRetired: boolean;
   prices: HistoricalPrice[];

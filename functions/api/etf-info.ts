@@ -18,8 +18,8 @@ export async function onRequestGet(context: { request: Request }): Promise<Respo
       `https://extraetf.com/api-v2/detail/?isin=${encodeURIComponent(isin)}`,
       {
         headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; PortfolioDashboard/1.0)',
-          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0',
+          Accept: 'application/json, text/plain, */*',
         },
       }
     );

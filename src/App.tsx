@@ -12,10 +12,19 @@ import {
   RefreshCw,
   FolderOpen,
   Loader2,
+  Activity,
+  RotateCcw,
 } from 'lucide-react';
 import { parsePortfolioBinary } from './parser/portfolioParser';
 import { buildPortfolioSnapshot } from './domain/engine';
-import type { PortfolioSnapshot, TimeRangeKey } from './domain/types';
+import {
+  applyLiveQuotesToPortfolio,
+  fetchLiveQuotesForPortfolio,
+  getPortfolioFingerprint,
+  type LiveQuoteOverlay,
+  type QuoteUpdateProgress,
+} from './domain/quoteUpdater';
+import type { PortfolioClient, PortfolioSnapshot, TimeRangeKey } from './domain/types';
 import {
   loadCachedPortfolio,
   loadPref,
@@ -50,10 +59,17 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: ty
   { id: 'custom', label: 'Dashboards', shortLabel: 'Custom', icon: LayoutGrid, mobileBottom: false },
 ];
 
+const LIVE_QUOTES_KEY = 'live_quotes_overlay_v1';
+
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [range, setRange] = useState<TimeRangeKey>('1Y');
   const [privacyMode, setPrivacyMode] = useState(false);
+
+  const [baseClient, setBaseClient] = useState<PortfolioClient | null>(null);
+  const [quoteOverlay, setQuoteOverlay] = useState<LiveQuoteOverlay | null>(null);
+  const [updatingQuotes, setUpdatingQuotes] = useState(false);
+  const [quoteProgress, setQuoteProgress] = useState<QuoteUpdateProgress | null>(null);
 
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
   const [meta, setMeta] = useState<{
@@ -79,8 +95,20 @@ export function App() {
       dropboxPath?: string
     ) => {
       const client = parsePortfolioBinary(buffer);
-      const snap = buildPortfolioSnapshot(client);
+      const fingerprint = getPortfolioFingerprint(client, fileName);
+      // Only reuse a saved live quote overlay if the loaded file snapshot is identical
+      const savedOverlay = await loadPref<LiveQuoteOverlay | null>(LIVE_QUOTES_KEY, null);
+      const activeOverlay =
+        savedOverlay && savedOverlay.fileFingerprint === fingerprint ? savedOverlay : null;
+      if (!activeOverlay && savedOverlay) {
+        await savePref(LIVE_QUOTES_KEY, null);
+      }
+
+      const effectiveClient = applyLiveQuotesToPortfolio(client, activeOverlay);
+      const snap = buildPortfolioSnapshot(effectiveClient);
       const updatedAt = Date.now();
+      setBaseClient(client);
+      setQuoteOverlay(activeOverlay);
       setSnapshot(snap);
       setMeta({ fileName, source, dropboxPath, updatedAt });
       setSyncError(null);
@@ -94,7 +122,7 @@ export function App() {
     let cancelled = false;
     (async () => {
       try {
-        const [handledAuth, cached, savedCustom, savedPrivacy] = await Promise.all([
+        const [handledAuth, cached, savedCustom, savedPrivacy, savedOverlay] = await Promise.all([
           handleDropboxAuthCallback().catch((e) => {
             setSyncError(e instanceof Error ? e.message : String(e));
             return false;
@@ -102,6 +130,7 @@ export function App() {
           loadCachedPortfolio().catch(() => null),
           loadPref<CustomDashboardConfig[]>('custom_dashboards_v1', DEFAULT_CUSTOM_DASHBOARDS),
           loadPref<boolean>('privacy_mode_v1', false),
+          loadPref<LiveQuoteOverlay | null>(LIVE_QUOTES_KEY, null),
         ]);
 
         if (cancelled) return;
@@ -110,8 +139,14 @@ export function App() {
 
         if (cached) {
           const client = parsePortfolioBinary(cached.buffer);
-          const snap = buildPortfolioSnapshot(client);
+          const fingerprint = getPortfolioFingerprint(client, cached.fileName);
+          const activeOverlay =
+            savedOverlay && savedOverlay.fileFingerprint === fingerprint ? savedOverlay : null;
+          const effectiveClient = applyLiveQuotesToPortfolio(client, activeOverlay);
+          const snap = buildPortfolioSnapshot(effectiveClient);
           if (!cancelled) {
+            setBaseClient(client);
+            setQuoteOverlay(activeOverlay);
             setSnapshot(snap);
             setMeta({
               fileName: cached.fileName,
@@ -171,6 +206,46 @@ export function App() {
     } finally {
       setSyncing(false);
     }
+  };
+
+  const handleUpdateLiveQuotes = async () => {
+    if (!baseClient || !snapshot || !meta || updatingQuotes) return;
+    setUpdatingQuotes(true);
+    setSyncError(null);
+    const openUuids = new Set(snapshot.holdings.map((h) => h.security.uuid));
+    setQuoteProgress({ done: 0, total: openUuids.size });
+
+    try {
+      const overlay = await fetchLiveQuotesForPortfolio(
+        baseClient,
+        openUuids,
+        meta.fileName,
+        setQuoteProgress
+      );
+      if (overlay.stats.updated === 0) {
+        setSyncError(
+          'Live-Kurs-Update fehlgeschlagen (keine Verbindung zu Tradegate/Yahoo/CoinGecko) — Dateikurse bleiben aktiv.'
+        );
+      } else {
+        const merged = applyLiveQuotesToPortfolio(baseClient, overlay);
+        const snap = buildPortfolioSnapshot(merged);
+        setQuoteOverlay(overlay);
+        setSnapshot(snap);
+        await savePref(LIVE_QUOTES_KEY, overlay);
+      }
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUpdatingQuotes(false);
+      setQuoteProgress(null);
+    }
+  };
+
+  const handleResetLiveQuotes = async () => {
+    if (!baseClient) return;
+    setQuoteOverlay(null);
+    setSnapshot(buildPortfolioSnapshot(baseClient));
+    await savePref(LIVE_QUOTES_KEY, null);
   };
 
   if (booting) {
@@ -254,6 +329,31 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {snapshot && (
+              <button
+                type="button"
+                onClick={() => void handleUpdateLiveQuotes()}
+                disabled={updatingQuotes}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-60 ${
+                  quoteOverlay
+                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'bg-slate-900 border-slate-800 text-emerald-400 hover:bg-slate-800'
+                }`}
+                title="Tagesaktuelle Kurse abrufen (Yahoo / Tradegate / CoinGecko)"
+                aria-label="Live-Kurse aktualisieren"
+              >
+                {updatingQuotes ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Activity className="w-4 h-4" />
+                )}
+                <span className="hidden sm:inline">
+                  {updatingQuotes && quoteProgress
+                    ? `${quoteProgress.done}/${quoteProgress.total}`
+                    : 'Kurse'}
+                </span>
+              </button>
+            )}
             {meta?.source === 'dropbox' && (
               <button
                 type="button"
@@ -299,6 +399,62 @@ export function App() {
             </button>
           </div>
         </header>
+
+        {/* Live Quotes status / progress strip */}
+        {(updatingQuotes || quoteOverlay) && (
+          <div className="mx-3 sm:mx-6 mt-2.5 px-3.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-200 flex items-center justify-between gap-2 flex-wrap">
+            {updatingQuotes && quoteProgress ? (
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Loader2 className="w-3.5 h-3.5 text-emerald-400 animate-spin shrink-0" />
+                <span className="truncate">
+                  Aktualisiere Kurse ({quoteProgress.done}/{quoteProgress.total})
+                  {quoteProgress.currentName ? ` · ${quoteProgress.currentName}` : '…'}
+                </span>
+              </span>
+            ) : quoteOverlay ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 flex-wrap">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                  <strong className="text-emerald-300">Live-Kurse aktiv</strong>
+                  <span className="text-emerald-200/80">
+                    · {quoteOverlay.stats.updated}/{quoteOverlay.stats.totalTargets} Positionen ·{' '}
+                    {new Date(quoteOverlay.updatedAt).toLocaleTimeString('de-DE', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}{' '}
+                    Uhr
+                  </span>
+                  <span className="text-emerald-300/60 hidden sm:inline">
+                    (
+                    {[
+                      quoteOverlay.stats.sources.yahoo > 0
+                        ? `${quoteOverlay.stats.sources.yahoo} Yahoo`
+                        : null,
+                      quoteOverlay.stats.sources.tradegate > 0
+                        ? `${quoteOverlay.stats.sources.tradegate} Tradegate`
+                        : null,
+                      quoteOverlay.stats.sources.coingecko > 0
+                        ? `${quoteOverlay.stats.sources.coingecko} CoinGecko`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                    )
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleResetLiveQuotes()}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-300 hover:text-white px-2 py-0.5 rounded-lg bg-slate-900/70 border border-slate-700/70 shrink-0"
+                  title="Zurück auf die Originalkurse aus der .portfolio-Datei"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Dateikurse
+                </button>
+              </>
+            ) : null}
+          </div>
+        )}
 
         {/* Optional error banner */}
         {syncError && (

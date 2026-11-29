@@ -5,6 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { mapExtraEtfPayload } from './src/domain/etfDataMapper';
+import { parseYahooChartPayload } from './src/domain/quoteMapper';
 
 /**
  * Dev-server-only middleware for:
@@ -68,6 +69,47 @@ function devLocalPortfolioPlugin(): Plugin {
           res.setHeader('Content-Type', 'application/json');
           res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Fehler', isin }));
         }
+      });
+      server.middlewares.use('/api/quotes', async (req, res) => {
+        const url = new URL(req.url || '/', 'http://localhost');
+        const ticker = (url.searchParams.get('ticker') || '').trim();
+        const rangeParam = (url.searchParams.get('range') || '1mo').trim();
+        const range = ['5d', '1mo', '3mo', '6mo'].includes(rangeParam) ? rangeParam : '1mo';
+        if (!/^[A-Za-z0-9._=^-]{1,20}$/.test(ticker)) {
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: 'Ungültiger Ticker' }));
+          return;
+        }
+        const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
+        let lastStatus = 502;
+        for (const host of hosts) {
+          try {
+            const upstream = await fetch(
+              `https://${host}/v8/finance/chart/${encodeURIComponent(ticker)}?range=${range}&interval=1d`,
+              { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json, text/plain, */*' } }
+            );
+            lastStatus = upstream.status;
+            if (!upstream.ok) continue;
+            const raw = await upstream.json();
+            const mapped = parseYahooChartPayload(ticker, raw);
+            if (!mapped) {
+              res.statusCode = 404;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ error: 'Keine Kursdaten', ticker }));
+              return;
+            }
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify(mapped));
+            return;
+          } catch {
+            // try next host
+          }
+        }
+        res.statusCode = 502;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: `Yahoo HTTP ${lastStatus}`, ticker }));
       });
     },
   };

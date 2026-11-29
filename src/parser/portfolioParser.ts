@@ -190,6 +190,18 @@ export function parsePortfolioBinary(input: ArrayBuffer | Uint8Array): Portfolio
         latest = lastHist;
       }
 
+      // Extract optional CoinGecko coin ID from PP `properties` (`FEED` -> `COINGECKOCOINID`)
+      let coinGeckoId: string | undefined;
+      for (const prop of s.properties ?? []) {
+        if (prop?.key === 'FEED' && prop?.value?.map?.entries) {
+          for (const entry of prop.value.map.entries) {
+            if (entry?.key === 'COINGECKOCOINID' && entry?.value?.string) {
+              coinGeckoId = String(entry.value.string).trim();
+            }
+          }
+        }
+      }
+
       return {
         uuid: s.uuid ?? '',
         name: s.name ?? 'Unbenannt',
@@ -198,6 +210,8 @@ export function parsePortfolioBinary(input: ArrayBuffer | Uint8Array): Portfolio
         isin: s.isin || undefined,
         tickerSymbol: s.tickerSymbol || undefined,
         wkn: s.wkn || undefined,
+        feed: s.feed || undefined,
+        coinGeckoId,
         note: s.note || undefined,
         isRetired: Boolean(s.isRetired),
         prices,
@@ -426,6 +440,8 @@ export function deduplicateSecurities(client: PortfolioClient): PortfolioClient 
       if (!isin && dup.isin) isin = dup.isin;
       if (!wkn && dup.wkn) wkn = dup.wkn;
       if (!tickerSymbol && dup.tickerSymbol) tickerSymbol = dup.tickerSymbol;
+      if (!canonical.feed && dup.feed) canonical.feed = dup.feed;
+      if (!canonical.coinGeckoId && dup.coinGeckoId) canonical.coinGeckoId = dup.coinGeckoId;
       if (dup.latest && (!bestLatest || dup.latest.epochDay > bestLatest.epochDay)) {
         bestLatest = dup.latest;
       }

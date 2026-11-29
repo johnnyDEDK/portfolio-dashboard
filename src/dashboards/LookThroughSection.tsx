@@ -10,7 +10,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
-import type { LiveEtfData } from '../domain/etfDataMapper';
+import { mapExtraEtfPayload, type LiveEtfData } from '../domain/etfDataMapper';
 import {
   classifySecurityLookThrough,
   computeLookThroughReport,
@@ -132,6 +132,49 @@ export function LookThroughSection({ snapshot, privacyMode }: LookThroughSection
     let okCount = 0;
     let failCount = 0;
     let done = 0;
+    let lastErrorReason = '';
+
+    // Helper: fetch a single ETF ISIN — try direct CORS call to extraETF first (uses user's own IP,
+    // works even if Cloudflare Worker IPs are rate-limited), then fall back to /api/etf-info.
+    const fetchLiveEtfByIsin = async (isin: string): Promise<LiveEtfData | null> => {
+      // 1) Direct browser fetch (extraetf.com sends Access-Control-Allow-Origin: *; no custom headers -> no preflight)
+      try {
+        const directResp = await fetch(
+          `https://extraetf.com/api-v2/detail/?isin=${encodeURIComponent(isin)}`,
+          { credentials: 'omit' }
+        );
+        if (directResp.ok) {
+          const ct = directResp.headers.get('content-type') || '';
+          if (ct.includes('json')) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const raw = (await directResp.json()) as { results?: any[] };
+            const mapped = mapExtraEtfPayload(isin, raw?.results?.[0]);
+            if (mapped) return mapped;
+            lastErrorReason = 'Keine Breakdown-Daten';
+          }
+        } else {
+          lastErrorReason = `extraETF HTTP ${directResp.status}`;
+        }
+      } catch (err) {
+        lastErrorReason = err instanceof Error ? err.message : 'Direktabruf blockiert';
+      }
+
+      // 2) Fallback: Cloudflare Pages Function / local Vite dev middleware
+      try {
+        const proxyResp = await fetch(`/api/etf-info?isin=${encodeURIComponent(isin)}`);
+        const ct = proxyResp.headers.get('content-type') || '';
+        if (proxyResp.ok && ct.includes('json')) {
+          const data = (await proxyResp.json()) as LiveEtfData;
+          if (data && data.isin) return data;
+        } else {
+          lastErrorReason = `Proxy HTTP ${proxyResp.status}`;
+        }
+      } catch (err) {
+        lastErrorReason = err instanceof Error ? err.message : 'Netzwerkfehler';
+      }
+
+      return null;
+    };
 
     // Fetch in concurrent batches of 4 for speed without hammering upstream
     const batchSize = 4;
@@ -140,20 +183,13 @@ export function LookThroughSection({ snapshot, privacyMode }: LookThroughSection
       await Promise.all(
         batch.map(async (isin) => {
           try {
-            const resp = await fetch(`/api/etf-info?isin=${encodeURIComponent(isin)}`);
-            if (resp.ok) {
-              const data = (await resp.json()) as LiveEtfData;
-              if (data && data.isin) {
-                nextCache[isin] = data;
-                okCount++;
-              } else {
-                failCount++;
-              }
+            const data = await fetchLiveEtfByIsin(isin);
+            if (data) {
+              nextCache[isin] = data;
+              okCount++;
             } else {
               failCount++;
             }
-          } catch {
-            failCount++;
           } finally {
             done++;
             setRefreshProgress({ done, total: etfIsins.length });
@@ -175,7 +211,7 @@ export function LookThroughSection({ snapshot, privacyMode }: LookThroughSection
       );
     } else {
       setRefreshStatus(
-        'Live-Abruf nicht erreichbar (offline oder API blockiert) — Offline-Profile bleiben aktiv.'
+        `Live-Abruf fehlgeschlagen (${lastErrorReason || 'offline oder blockiert'}) — Offline-Profile bleiben aktiv.`
       );
     }
   };
