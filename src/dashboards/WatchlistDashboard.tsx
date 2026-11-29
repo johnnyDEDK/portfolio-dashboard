@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   CartesianGrid,
   ComposedChart,
@@ -34,6 +34,41 @@ import {
   type RecommendationTier,
   type WatchlistEvaluation,
 } from '../domain/watchlistAdvisor';
+import {
+  scoreBeta,
+  scoreBollingerPctB,
+  scoreComposite,
+  scoreCorrelation,
+  scoreCurrentRatio,
+  scoreDaysToEarnings,
+  scoreDebtToEquity,
+  scoreDividendYield,
+  scoreDrawdown,
+  scoreEpsGrowth,
+  scoreEvEbitda,
+  scoreFcfMargin,
+  scoreFcfYield,
+  scoreGrossMargin,
+  scoreMacdHist,
+  scoreMomentum,
+  scoreOperatingMargin,
+  scorePb,
+  scorePe,
+  scorePeg,
+  scorePs,
+  scoreRelStrength,
+  scoreRevenueGrowth,
+  scoreRoe,
+  scoreRoic,
+  scoreRsi14,
+  scoreRuleOf40,
+  scoreSharpe1Y,
+  scoreSmaDist,
+  scoreTargetUpside,
+  scoreTer,
+  scoreToGradientColor,
+  scoreVolatility1Y,
+} from '../domain/metricColor';
 import { formatCurrency, formatPercent, formatShortDate } from '../components/Formatters';
 import { InfoTip, type InfoTipContent } from '../components/InfoTip';
 import { KpiCard } from '../components/KpiCard';
@@ -624,12 +659,21 @@ function WatchlistCard({
                 body="KGV (TTM) zeigt das Verhältnis von Kurs zu Jahresgewinn. PEG setzt das KGV ins Verhältnis zum Gewinnwachstum (< 1,0 günstig, 1,0–1,8 fair). Fehlt ein PEG, wird bei Tech/Software die Rule of 40 (Umsatzwachstum % + FCF-Marge %) angezeigt."
               />
             </div>
-            <div className="font-semibold text-slate-200 tabular-nums mt-0.5">
-              {f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
+            <div className="font-semibold tabular-nums mt-0.5">
+              <ColoredVal
+                text={f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
+                score={scorePe(f?.peTtm, ev.isEtf)}
+              />
               {f?.pegRatio != null && f.pegRatio > 0 ? (
-                <span className="text-slate-400 font-normal"> · PEG {fmtNum(f.pegRatio, 2)}</span>
+                <>
+                  <span className="text-slate-500 font-normal"> · PEG </span>
+                  <ColoredVal text={fmtNum(f.pegRatio, 2)} score={scorePeg(f.pegRatio)} />
+                </>
               ) : ev.ruleOf40 != null ? (
-                <span className="text-slate-400 font-normal"> · R40 {ev.ruleOf40.toFixed(0)}</span>
+                <>
+                  <span className="text-slate-500 font-normal"> · R40 </span>
+                  <ColoredVal text={ev.ruleOf40.toFixed(0)} score={scoreRuleOf40(ev.ruleOf40)} />
+                </>
               ) : null}
             </div>
           </div>
@@ -643,22 +687,16 @@ function WatchlistCard({
                 tip="Attraktive Einstiegszonen liegen oft leicht über der SMA 200 bei RSI 32–52."
               />
             </div>
-            <div className="font-semibold text-slate-200 tabular-nums mt-0.5">
-              <span
-                className={
-                  t.distSma200Pct == null
-                    ? 'text-slate-400'
-                    : t.distSma200Pct >= 0
-                    ? 'text-emerald-400'
-                    : 'text-rose-400'
-                }
-              >
-                {t.distSma200Pct != null ? formatPercent(t.distSma200Pct) : '–'}
-              </span>
-              <span className="text-slate-400 font-normal">
-                {' '}
-                · RSI {t.rsi14 != null ? t.rsi14.toFixed(0) : '–'}
-              </span>
+            <div className="font-semibold tabular-nums mt-0.5">
+              <ColoredVal
+                text={t.distSma200Pct != null ? formatPercent(t.distSma200Pct) : '–'}
+                score={scoreSmaDist(t.distSma200Pct, 200)}
+              />
+              <span className="text-slate-500 font-normal"> · RSI </span>
+              <ColoredVal
+                text={t.rsi14 != null ? t.rsi14.toFixed(0) : '–'}
+                score={scoreRsi14(t.rsi14)}
+              />
             </div>
           </div>
 
@@ -670,21 +708,21 @@ function WatchlistCard({
                 body="Kursrendite der letzten 12 Monate sowie der aktuelle prozentuale Abstand zum 52-Wochen-Hoch (in Klammern)."
               />
             </div>
-            <div
-              className={`font-semibold tabular-nums mt-0.5 ${
-                t.ret12MPct == null
-                  ? 'text-slate-400'
-                  : t.ret12MPct >= 0
-                  ? 'text-emerald-400'
-                  : 'text-rose-400'
-              }`}
-            >
-              {t.ret12MPct != null ? formatPercent(t.ret12MPct) : '–'}
+            <div className="font-semibold tabular-nums mt-0.5">
+              <ColoredVal
+                text={t.ret12MPct != null ? formatPercent(t.ret12MPct) : '–'}
+                score={scoreMomentum(t.ret12MPct, '12M')}
+              />
               {t.drawdownFrom52wHighPct != null && (
-                <span className="text-slate-500 font-normal">
-                  {' '}
-                  ({t.drawdownFrom52wHighPct.toFixed(0)}% v. 52W)
-                </span>
+                <>
+                  <span className="text-slate-500 font-normal"> (</span>
+                  <ColoredVal
+                    text={`${t.drawdownFrom52wHighPct.toFixed(0)}%`}
+                    score={scoreDrawdown(t.drawdownFrom52wHighPct)}
+                    className="font-normal"
+                  />
+                  <span className="text-slate-500 font-normal"> v. 52W)</span>
+                </>
               )}
             </div>
           </div>
@@ -699,15 +737,18 @@ function WatchlistCard({
             </div>
             <div className="font-semibold tabular-nums mt-0.5">
               {f?.targetUpsidePct != null ? (
-                <span className={f.targetUpsidePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                  {formatPercent(f.targetUpsidePct)}
+                <>
+                  <ColoredVal
+                    text={formatPercent(f.targetUpsidePct)}
+                    score={scoreTargetUpside(f.targetUpsidePct)}
+                  />
                   {f.analystRating && (
                     <span className="text-slate-400 font-normal">
                       {' '}
                       · {f.analystRating === 'StrongBuy' ? 'Strong Buy' : f.analystRating}
                     </span>
                   )}
-                </span>
+                </>
               ) : (
                 <span className="text-slate-500">–</span>
               )}
@@ -733,16 +774,7 @@ function WatchlistCard({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {ev.pillars.map((p) => {
-                const barColor =
-                  p.score == null
-                    ? 'bg-slate-700'
-                    : p.score >= 75
-                    ? 'bg-emerald-400'
-                    : p.score >= 55
-                    ? 'bg-sky-400'
-                    : p.score >= 40
-                    ? 'bg-amber-400'
-                    : 'bg-rose-400';
+                const pColor = scoreToGradientColor(scoreComposite(p.score));
                 const pInfo = PILLAR_INFO[p.id];
                 return (
                   <div
@@ -757,14 +789,20 @@ function WatchlistCard({
                         </span>
                         {pInfo && <InfoTip {...pInfo} />}
                       </span>
-                      <span className="font-bold tabular-nums text-slate-100">
+                      <span
+                        className="font-bold tabular-nums text-slate-100"
+                        style={pColor ? { color: pColor } : undefined}
+                      >
                         {p.score != null ? `${p.score}` : '–'}
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
                       <div
-                        className={`h-full rounded-full ${barColor}`}
-                        style={{ width: `${p.score ?? 0}%` }}
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${p.score ?? 0}%`,
+                          backgroundColor: pColor ?? '#334155',
+                        }}
                       />
                     </div>
                     <div className="text-[11px] text-slate-400 leading-snug">{p.summary}</div>
@@ -869,267 +907,451 @@ function WatchlistCard({
           )}
 
           {/* 3. Deep Metrics Grid: Valuation, Quality/Growth, Technicals, Wall Street & Depot-Fit */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            {/* Valuation & Quality */}
-            <div className="rounded-xl bg-slate-900/80 border border-slate-800/80 p-3 space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
-                <span>Bewertung, Qualität &amp; Wachstum</span>
-                <InfoTip
-                  title="Fundamentale Kennzahlen"
-                  body="Zeigt die wichtigsten Kennzahlen aus Bilanz, GuV und Cashflow-Rechnung der Primärnotierung. Tippe auf das i-Symbol jeder Kennzahl für Definition und Richtwerte."
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums">
-                <MetricLine
-                  label="Marktkapitalisierung"
-                  value={fmtMarketCap(f?.marketCap, f?.currency || ccy)}
-                  info={{
-                    title: 'Marktkapitalisierung',
-                    body: 'Gesamtwert aller ausgegebenen Aktien an der Börse (bzw. Fondsvolumen AUM bei ETFs). Large Caps (> 10 Mrd.) sind meist stabiler als Small Caps.',
-                  }}
-                />
-                <MetricLine
-                  label="KGV (TTM)"
-                  value={f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
-                  info={{
-                    title: 'Kurs-Gewinn-Verhältnis (KGV / P/E TTM)',
-                    body: 'Verhältnis von aktuellem Aktienkurs zum Gewinn pro Aktie der letzten 12 Monate (Trailing Twelve Months). Zeigt, mit dem Wievielfachen des Jahresgewinns das Unternehmen bewertet ist.',
-                    formula: 'Aktienkurs ÷ Gewinn je Aktie (TTM)',
-                    tip: 'Stark wachsende Tech-Aktien haben oft höhere KGVs — immer zusammen mit PEG-Ratio und FCF-Rendite lesen.',
-                  }}
-                />
-                <MetricLine
-                  label="PEG-Ratio (GARP)"
-                  value={fmtNum(f?.pegRatio, 2)}
-                  info={{
-                    title: 'PEG-Ratio (Price/Earnings-to-Growth)',
-                    body: 'Setzt das KGV ins Verhältnis zum Gewinnwachstum (bekannt durch Peter Lynch / GARP = Growth at a Reasonable Price).',
-                    formula: 'KGV ÷ jährliches EPS-Wachstum (%)',
-                    tip: 'Unter 1,0 gilt als günstig für das gelieferte Wachstum; 1,0–1,8 fair; über 2,5 teuer.',
-                  }}
-                />
-                <MetricLine
-                  label="EV / EBITDA"
-                  value={f?.evToEbitda != null ? `${fmtNum(f.evToEbitda, 1)}x` : '–'}
-                  info={{
-                    title: 'Enterprise Value / EBITDA',
-                    body: 'Unternehmenswert (inkl. Schulden minus Cash) geteilt durch das operative Ergebnis vor Zinsen, Steuern und Abschreibungen. Macht Unternehmen mit unterschiedlicher Verschuldung vergleichbar.',
-                    tip: 'Unter 12x gilt oft als günstig, 12–20x solide, über 25x ambitioniert.',
-                  }}
-                />
-                <MetricLine
-                  label="KUV (P/S) / KBV"
-                  value={`${fmtNum(f?.psRatio, 1, 'x')} / ${fmtNum(f?.pbRatio, 1, 'x')}`}
-                  info={{
-                    title: 'KUV (Kurs-Umsatz) & KBV (Kurs-Buchwert)',
-                    body: 'KUV misst die Bewertung relativ zum Jahresumsatz (wichtig bei wachsenden Software-/Cloud-Aktien mit geringem GAAP-Gewinn). KBV vergleicht Börsenwert mit dem Eigenkapital.',
-                    tip: 'Als Faustregel sollte KUV ÷ Umsatzwachstum (%) unter 0,35 liegen.',
-                  }}
-                />
-                <MetricLine
-                  label="FCF-Rendite"
-                  value={fmtNum(f?.fcfYieldPct, 1, ' %')}
-                  info={{
-                    title: 'Free-Cashflow-Rendite (FCF Yield)',
-                    body: 'Frei verfügbarer Cashflow der letzten 12 Monate geteilt durch die Marktkapitalisierung. Schwerer manipulierbar als buchhalterische Gewinne.',
-                    formula: 'Free Cash Flow (TTM) ÷ Marktkapitalisierung',
-                    tip: 'Über 4–5 % ist sehr stark (hohe echte Ertragskraft für Rückkäufe, Dividenden oder Wachstum).',
-                  }}
-                />
-                <MetricLine
-                  label="ROIC / ROE"
-                  value={`${fmtNum(f?.roicPct, 1, '%')} / ${fmtNum(f?.roePct, 1, '%')}`}
-                  info={{
-                    title: 'ROIC & ROE (Kapitalrenditen)',
-                    body: 'ROIC (Return on Invested Capital) misst die Verzinsung des gesamten eingesetzten Kapitals (Eigen- + Fremdkapital) — das zentrale Qualitätsmaß von Warren Buffett. ROE misst die Eigenkapitalrendite.',
-                    tip: 'ROIC dauerhaft > 15 % signalisiert einen starken wirtschaftlichen Burggraben (Moat).',
-                  }}
-                />
-                <MetricLine
-                  label="Brutto- / Op. Marge"
-                  value={`${fmtNum(f?.grossMarginPct, 1, '%')} / ${fmtNum(f?.operatingMarginPct, 1, '%')}`}
-                  info={{
-                    title: 'Bruttomarge & Operative Marge',
-                    body: 'Die Bruttomarge zeigt die Preissetzungsmacht nach direkten Herstellungskosten; die operative Marge zeigt, wie viel vom Umsatz im Kerngeschäft als Gewinn hängen bleibt.',
-                    tip: 'Software/SaaS oft > 65 % Bruttomarge; klassische Industrie oft 25–45 %.',
-                  }}
-                />
-                <MetricLine
-                  label="FCF-Marge / Rule of 40"
-                  value={`${fmtNum(f?.fcfMarginPct, 1, '%')} / ${ev.ruleOf40 != null ? ev.ruleOf40.toFixed(0) : '–'}`}
-                  info={{
-                    title: 'FCF-Marge & Rule of 40',
-                    body: 'Die FCF-Marge zeigt, wie viel Prozent vom Umsatz als echter freier Cashflow ankommt. Die Rule of 40 (Standard für Tech-/SaaS-Aktien) addiert Umsatzwachstum (%) und FCF-Marge (%).',
-                    formula: 'Rule of 40 = Umsatzwachstum YoY (%) + FCF-Marge (%)',
-                    tip: 'Ab 40 Punkten stark, ab 60 Punkten Weltklasse-Balance aus Wachstum und Profitabilität.',
-                  }}
-                />
-                <MetricLine
-                  label="Umsatz / EPS YoY"
-                  value={`${f?.revenueGrowthYoYPct != null ? formatPercent(f.revenueGrowthYoYPct) : '–'} / ${f?.epsGrowthYoYPct != null ? formatPercent(f.epsGrowthYoYPct) : '–'}`}
-                  info={{
-                    title: 'Umsatz- & Gewinnwachstum (YoY)',
-                    body: 'Veränderung von Jahresumsatz und verwässertem Gewinn je Aktie (EPS) im Vergleich zum Vorjahr (TTM).',
-                    tip: 'Wächst EPS schneller als der Umsatz (Operating Leverage), verbessert sich die Profitabilität überproportional.',
-                  }}
-                />
-                <MetricLine
-                  label="Debt/Equity / Cur. Ratio"
-                  value={`${fmtNum(f?.debtToEquity, 2)} / ${fmtNum(f?.currentRatio, 2)}`}
-                  info={{
-                    title: 'Verschuldungsgrad & Liquidität',
-                    body: 'Debt/Equity = Gesamtverschuldung ÷ Eigenkapital (unter 0,5 sehr solide, über 1,5 erhöht). Current Ratio = kurzfristiges Umlaufvermögen ÷ kurzfristige Schulden (über 1,5 komfortabel).',
-                  }}
-                />
-                <MetricLine
-                  label={ev.isEtf ? 'ETF TER / Dividende' : 'Dividendenrendite'}
-                  value={
-                    ev.isEtf
-                      ? `${fmtNum(f?.terPct, 2, ' %')} / ${fmtNum(f?.dividendYieldPct, 2, ' %')}`
-                      : fmtNum(f?.dividendYieldPct, 2, ' %')
-                  }
-                  info={{
-                    title: ev.isEtf ? 'ETF TER & Ausschüttungsrendite' : 'Dividendenrendite',
-                    body: ev.isEtf
-                      ? 'TER (Total Expense Ratio) sind die laufenden jährlichen Fondskosten; daneben die aktuelle Ausschüttungsrendite.'
-                      : 'Aktuelle jährliche Dividende im Verhältnis zum Aktienkurs. Bei Wachstumsaktien oft 0 %, da Gewinne reinvestiert werden.',
-                  }}
-                />
-              </div>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-end gap-2 text-[10px] text-slate-400 px-1">
+              <span>Schwach</span>
+              <span
+                className="inline-block w-20 h-1.5 rounded-full"
+                style={{
+                  background:
+                    'linear-gradient(90deg, hsl(0,88%,68%) 0%, hsl(46,94%,63%) 50%, hsl(154,72%,56%) 100%)',
+                }}
+              />
+              <span>Stark</span>
             </div>
 
-            {/* Technicals, Analysts & Portfolio Fit */}
-            <div className="rounded-xl bg-slate-900/80 border border-slate-800/80 p-3 space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-300">
-                <span>Technik, Momentum, Analysten &amp; Depot-Fit</span>
-                <InfoTip
-                  title="Charttechnik, Marktkonsens & Depot-Integration"
-                  body="Alle technischen Werte, die Korrelation und die empfohlene Positionsgröße werden direkt aus deinen aktuellen Kursen und deinem realen Depot berechnet — bei jedem Klick auf „Kurse“ live aktualisiert."
-                />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {/* Valuation & Quality */}
+              <div className="rounded-xl bg-slate-900/80 border border-slate-800/80 p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
+                  <span>Bewertung, Qualität &amp; Wachstum</span>
+                  <InfoTip
+                    title="Fundamentale Kennzahlen"
+                    body="Zeigt die wichtigsten Kennzahlen aus Bilanz, GuV und Cashflow-Rechnung der Primärnotierung. Die Farben zeigen fließend von Rot (schwach/teuer) über Gelb (mittel) bis Grün (stark/günstig). Tippe auf das i-Symbol für Definition und Richtwerte."
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums">
+                  <MetricLine
+                    label="Marktkapitalisierung"
+                    value={fmtMarketCap(f?.marketCap, f?.currency || ccy)}
+                    info={{
+                      title: 'Marktkapitalisierung',
+                      body: 'Gesamtwert aller ausgegebenen Aktien an der Börse (bzw. Fondsvolumen AUM bei ETFs). Large Caps (> 10 Mrd.) sind meist stabiler als Small Caps.',
+                    }}
+                  />
+                  <MetricLine
+                    label="KGV (TTM)"
+                    value={
+                      <ColoredVal
+                        text={f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
+                        score={scorePe(f?.peTtm, ev.isEtf)}
+                      />
+                    }
+                    info={{
+                      title: 'Kurs-Gewinn-Verhältnis (KGV / P/E TTM)',
+                      body: 'Verhältnis von aktuellem Aktienkurs zum Gewinn pro Aktie der letzten 12 Monate (Trailing Twelve Months). Zeigt, mit dem Wievielfachen des Jahresgewinns das Unternehmen bewertet ist.',
+                      formula: 'Aktienkurs ÷ Gewinn je Aktie (TTM)',
+                      tip: 'Stark wachsende Tech-Aktien haben oft höhere KGVs — immer zusammen mit PEG-Ratio und FCF-Rendite lesen.',
+                    }}
+                  />
+                  <MetricLine
+                    label="PEG-Ratio (GARP)"
+                    value={<ColoredVal text={fmtNum(f?.pegRatio, 2)} score={scorePeg(f?.pegRatio)} />}
+                    info={{
+                      title: 'PEG-Ratio (Price/Earnings-to-Growth)',
+                      body: 'Setzt das KGV ins Verhältnis zum Gewinnwachstum (bekannt durch Peter Lynch / GARP = Growth at a Reasonable Price).',
+                      formula: 'KGV ÷ jährliches EPS-Wachstum (%)',
+                      tip: 'Unter 1,0 gilt als günstig für das gelieferte Wachstum; 1,0–1,8 fair; über 2,5 teuer.',
+                    }}
+                  />
+                  <MetricLine
+                    label="EV / EBITDA"
+                    value={
+                      <ColoredVal
+                        text={f?.evToEbitda != null ? `${fmtNum(f.evToEbitda, 1)}x` : '–'}
+                        score={scoreEvEbitda(f?.evToEbitda)}
+                      />
+                    }
+                    info={{
+                      title: 'Enterprise Value / EBITDA',
+                      body: 'Unternehmenswert (inkl. Schulden minus Cash) geteilt durch das operative Ergebnis vor Zinsen, Steuern und Abschreibungen. Macht Unternehmen mit unterschiedlicher Verschuldung vergleichbar.',
+                      tip: 'Unter 12x gilt oft als günstig, 12–20x solide, über 25x ambitioniert.',
+                    }}
+                  />
+                  <MetricLine
+                    label="KUV (P/S) / KBV"
+                    value={
+                      <MetricPair
+                        aText={fmtNum(f?.psRatio, 1, 'x')}
+                        aScore={scorePs(f?.psRatio)}
+                        bText={fmtNum(f?.pbRatio, 1, 'x')}
+                        bScore={scorePb(f?.pbRatio)}
+                      />
+                    }
+                    info={{
+                      title: 'KUV (Kurs-Umsatz) & KBV (Kurs-Buchwert)',
+                      body: 'KUV misst die Bewertung relativ zum Jahresumsatz (wichtig bei wachsenden Software-/Cloud-Aktien mit geringem GAAP-Gewinn). KBV vergleicht Börsenwert mit dem Eigenkapital.',
+                      tip: 'Als Faustregel sollte KUV ÷ Umsatzwachstum (%) unter 0,35 liegen.',
+                    }}
+                  />
+                  <MetricLine
+                    label="FCF-Rendite"
+                    value={
+                      <ColoredVal
+                        text={fmtNum(f?.fcfYieldPct, 1, ' %')}
+                        score={scoreFcfYield(f?.fcfYieldPct)}
+                      />
+                    }
+                    info={{
+                      title: 'Free-Cashflow-Rendite (FCF Yield)',
+                      body: 'Frei verfügbarer Cashflow der letzten 12 Monate geteilt durch die Marktkapitalisierung. Schwerer manipulierbar als buchhalterische Gewinne.',
+                      formula: 'Free Cash Flow (TTM) ÷ Marktkapitalisierung',
+                      tip: 'Über 4–5 % ist sehr stark (hohe echte Ertragskraft für Rückkäufe, Dividenden oder Wachstum).',
+                    }}
+                  />
+                  <MetricLine
+                    label="ROIC / ROE"
+                    value={
+                      <MetricPair
+                        aText={fmtNum(f?.roicPct, 1, '%')}
+                        aScore={scoreRoic(f?.roicPct)}
+                        bText={fmtNum(f?.roePct, 1, '%')}
+                        bScore={scoreRoe(f?.roePct)}
+                      />
+                    }
+                    info={{
+                      title: 'ROIC & ROE (Kapitalrenditen)',
+                      body: 'ROIC (Return on Invested Capital) misst die Verzinsung des gesamten eingesetzten Kapitals (Eigen- + Fremdkapital) — das zentrale Qualitätsmaß von Warren Buffett. ROE misst die Eigenkapitalrendite.',
+                      tip: 'ROIC dauerhaft > 15 % signalisiert einen starken wirtschaftlichen Burggraben (Moat).',
+                    }}
+                  />
+                  <MetricLine
+                    label="Brutto- / Op. Marge"
+                    value={
+                      <MetricPair
+                        aText={fmtNum(f?.grossMarginPct, 1, '%')}
+                        aScore={scoreGrossMargin(f?.grossMarginPct)}
+                        bText={fmtNum(f?.operatingMarginPct, 1, '%')}
+                        bScore={scoreOperatingMargin(f?.operatingMarginPct)}
+                      />
+                    }
+                    info={{
+                      title: 'Bruttomarge & Operative Marge',
+                      body: 'Die Bruttomarge zeigt die Preissetzungsmacht nach direkten Herstellungskosten; die operative Marge zeigt, wie viel vom Umsatz im Kerngeschäft als Gewinn hängen bleibt.',
+                      tip: 'Software/SaaS oft > 65 % Bruttomarge; klassische Industrie oft 25–45 %.',
+                    }}
+                  />
+                  <MetricLine
+                    label="FCF-Marge / Rule of 40"
+                    value={
+                      <MetricPair
+                        aText={fmtNum(f?.fcfMarginPct, 1, '%')}
+                        aScore={scoreFcfMargin(f?.fcfMarginPct)}
+                        bText={ev.ruleOf40 != null ? ev.ruleOf40.toFixed(0) : '–'}
+                        bScore={scoreRuleOf40(ev.ruleOf40)}
+                      />
+                    }
+                    info={{
+                      title: 'FCF-Marge & Rule of 40',
+                      body: 'Die FCF-Marge zeigt, wie viel Prozent vom Umsatz als echter freier Cashflow ankommt. Die Rule of 40 (Standard für Tech-/SaaS-Aktien) addiert Umsatzwachstum (%) und FCF-Marge (%).',
+                      formula: 'Rule of 40 = Umsatzwachstum YoY (%) + FCF-Marge (%)',
+                      tip: 'Ab 40 Punkten stark, ab 60 Punkten Weltklasse-Balance aus Wachstum und Profitabilität.',
+                    }}
+                  />
+                  <MetricLine
+                    label="Umsatz / EPS YoY"
+                    value={
+                      <MetricPair
+                        aText={f?.revenueGrowthYoYPct != null ? formatPercent(f.revenueGrowthYoYPct) : '–'}
+                        aScore={scoreRevenueGrowth(f?.revenueGrowthYoYPct)}
+                        bText={f?.epsGrowthYoYPct != null ? formatPercent(f.epsGrowthYoYPct) : '–'}
+                        bScore={scoreEpsGrowth(f?.epsGrowthYoYPct)}
+                      />
+                    }
+                    info={{
+                      title: 'Umsatz- & Gewinnwachstum (YoY)',
+                      body: 'Veränderung von Jahresumsatz und verwässertem Gewinn je Aktie (EPS) im Vergleich zum Vorjahr (TTM).',
+                      tip: 'Wächst EPS schneller als der Umsatz (Operating Leverage), verbessert sich die Profitabilität überproportional.',
+                    }}
+                  />
+                  <MetricLine
+                    label="Debt/Equity / Cur. Ratio"
+                    value={
+                      <MetricPair
+                        aText={fmtNum(f?.debtToEquity, 2)}
+                        aScore={scoreDebtToEquity(f?.debtToEquity)}
+                        bText={fmtNum(f?.currentRatio, 2)}
+                        bScore={scoreCurrentRatio(f?.currentRatio)}
+                      />
+                    }
+                    info={{
+                      title: 'Verschuldungsgrad & Liquidität',
+                      body: 'Debt/Equity = Gesamtverschuldung ÷ Eigenkapital (unter 0,5 sehr solide, über 1,5 erhöht). Current Ratio = kurzfristiges Umlaufvermögen ÷ kurzfristige Schulden (über 1,5 komfortabel).',
+                    }}
+                  />
+                  <MetricLine
+                    label={ev.isEtf ? 'ETF TER / Dividende' : 'Dividendenrendite'}
+                    value={
+                      ev.isEtf ? (
+                        <MetricPair
+                          aText={fmtNum(f?.terPct, 2, ' %')}
+                          aScore={scoreTer(f?.terPct)}
+                          bText={fmtNum(f?.dividendYieldPct, 2, ' %')}
+                          bScore={scoreDividendYield(f?.dividendYieldPct)}
+                        />
+                      ) : (
+                        <ColoredVal
+                          text={fmtNum(f?.dividendYieldPct, 2, ' %')}
+                          score={scoreDividendYield(f?.dividendYieldPct)}
+                        />
+                      )
+                    }
+                    info={{
+                      title: ev.isEtf ? 'ETF TER & Ausschüttungsrendite' : 'Dividendenrendite',
+                      body: ev.isEtf
+                        ? 'TER (Total Expense Ratio) sind die laufenden jährlichen Fondskosten; daneben die aktuelle Ausschüttungsrendite.'
+                        : 'Aktuelle jährliche Dividende im Verhältnis zum Aktienkurs. Bei Wachstumsaktien oft 0 %, da Gewinne reinvestiert werden.',
+                    }}
+                  />
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums">
-                <MetricLine
-                  label="SMA 20 / SMA 50"
-                  value={`${t.distSma20Pct != null ? formatPercent(t.distSma20Pct) : '–'} / ${t.distSma50Pct != null ? formatPercent(t.distSma50Pct) : '–'}`}
-                  info={{
-                    title: 'Abstand zu SMA 20 & SMA 50',
-                    body: 'Prozentualer Abstand des aktuellen Kurses zur 20-Tage- (kurzfristig) bzw. 50-Tage-Durchschnittslinie (mittelfristig).',
-                    tip: 'Leicht negative Werte (-2 % bis -6 %) bei positivem SMA-200-Abstand sind oft gute Pullback-Einstiege.',
-                  }}
-                />
-                <MetricLine
-                  label="SMA 200 / Cross"
-                  value={`${t.distSma200Pct != null ? formatPercent(t.distSma200Pct) : '–'} · ${t.goldenCross == null ? '–' : t.goldenCross ? 'Golden' : 'Death'}`}
-                  info={{
-                    title: '200-Tage-Linie & Golden/Death Cross',
-                    body: 'Über der SMA 200 gilt der langfristige Trend als intakt. „Golden“ bedeutet SMA 50 > SMA 200 (Aufwärtstrend), „Death“ bedeutet SMA 50 < SMA 200 (Abwärtstrend).',
-                  }}
-                />
-                <MetricLine
-                  label="RSI-14 / Bollinger %B"
-                  value={`${t.rsi14 != null ? t.rsi14.toFixed(0) : '–'} / ${t.bbPercentB != null ? `${Math.round(t.bbPercentB * 100)} %` : '–'}`}
-                  info={{
-                    title: 'Wilder RSI-14 & Bollinger %B',
-                    body: 'RSI-14 misst Überkauftheit (> 70) bzw. Überverkauftheit (< 30) der letzten 14 Handelstage. Bollinger %B zeigt die Lage innerhalb der 20-Tage-±2σ-Bänder (0 % = unteres Band, 100 % = oberes Band).',
-                    tip: 'RSI 30–50 und Bollinger %B < 30 % sprechen gegen Überhitzung.',
-                  }}
-                />
-                <MetricLine
-                  label="MACD-Histogramm"
-                  value={t.macdHistogram != null ? `${t.macdHistogram >= 0 ? '+' : ''}${t.macdHistogram.toFixed(2)} (${t.macdHistogram >= 0 ? 'Bull' : 'Bear'})` : '–'}
-                  info={{
-                    title: 'MACD-Histogramm (12, 26, 9)',
-                    body: 'Differenz zwischen der MACD-Linie (EMA 12 − EMA 26) und ihrer 9-Tage-Signallinie. Positive Werte („Bull“) zeigen zunehmendes Aufwärtsmomentum, negative („Bear“) Abwärtsdruck.',
-                  }}
-                />
-                <MetricLine
-                  label="Momentum 1M / 3M"
-                  value={`${t.ret1MPct != null ? formatPercent(t.ret1MPct) : '–'} / ${t.ret3MPct != null ? formatPercent(t.ret3MPct) : '–'}`}
-                  info={{
-                    title: 'Kurz- & Mittelfrist-Momentum',
-                    body: 'Reine Kursentwicklung über den letzten Monat (30 Tage) und das letzte Quartal (91 Tage) auf Basis deiner Kurshistorie.',
-                  }}
-                />
-                <MetricLine
-                  label="12-1M Mom. / Rel. Stärke"
-                  value={`${t.momentum12Ex1Pct != null ? formatPercent(t.momentum12Ex1Pct) : '–'} / ${t.relStrength12MPct != null ? formatPercent(t.relStrength12MPct) : '–'}`}
-                  info={{
-                    title: '12-1M Momentum & Relative Stärke',
-                    body: 'Das akademische 12-1M-Momentum (Jegadeesh & Titman) misst die Rendite von vor 12 Monaten bis vor 1 Monat (klammert kurzfristige 1M-Gegenbewegungen aus). Relative Stärke = 12M-Rendite minus 1J-TTWROR deines Depots.',
-                  }}
-                />
-                <MetricLine
-                  label="52W-Abstand / ATH-DD"
-                  value={`${t.drawdownFrom52wHighPct != null ? formatPercent(t.drawdownFrom52wHighPct) : '–'} / ${t.drawdownFromAthPct != null ? formatPercent(t.drawdownFromAthPct) : '–'}`}
-                  info={{
-                    title: 'Abstand zum 52-Wochen-Hoch & Allzeithoch',
-                    body: 'Zeigt, wie viel Prozent der Kurs aktuell unter seinem 52-Wochen-Hoch bzw. unter dem höchsten Kurs deiner gespeicherten Historie (ATH) liegt.',
-                  }}
-                />
-                <MetricLine
-                  label="Vola 1J / Sharpe / Beta"
-                  value={`${fmtNum(t.vol1YPct, 0, '%')} / ${fmtNum(t.sharpe1Y, 2)} / ${fmtNum(f?.beta, 2)}`}
-                  info={{
-                    title: 'Volatilität, Sharpe Ratio & Beta',
-                    body: 'Vola 1J = annualisierte Kursschwankung p.a.; Sharpe 1J = Überrendite über 2,5 % risikofreiem Zins je Risikoeinheit (> 1,0 sehr gut); Beta = Schwankungshebel gegenüber dem Gesamtmarkt (Beta 1,5 ≈ 50 % stärker als Markt).',
-                  }}
-                />
-                <MetricLine
-                  label="Kursziel 12M Ø"
-                  value={
-                    f?.targetPrice1Y != null
-                      ? `${f.targetPrice1Y.toFixed(2)} ${f.currency} (${formatPercent(f.targetUpsidePct)})`
-                      : '–'
-                  }
-                  info={{
-                    title: 'Wall-Street-Konsenskursziel (12M)',
-                    body: 'Durchschnittliches 12-Monats-Kursziel der deckenden Investmentbank-Analysten in der Heimatwährung der Aktie samt implizitem Aufwärtspotenzial.',
-                  }}
-                />
-                <MetricLine
-                  label="Nächste Earnings"
-                  value={
-                    f?.nextEarningsDate
-                      ? `${formatShortDate(f.nextEarningsDate)}${ev.daysToEarnings != null ? ` (${ev.daysToEarnings}T)` : ''}`
-                      : '–'
-                  }
-                  info={{
-                    title: 'Nächster Quartalsbericht (Earnings)',
-                    body: 'Erwartetes Datum der nächsten Quartalszahlen. Liegt der Termin innerhalb von 14 Tagen, warnt das System automatisch vor erhöhtem Gap-Risiko.',
-                  }}
-                />
-                <MetricLine
-                  label="Korrelation zum Depot"
-                  value={
-                    fit.portfolioCorrelation != null
-                      ? `${fit.portfolioCorrelation.toFixed(2)} (${
-                          fit.portfolioCorrelation < 0.4
-                            ? 'Diversifikator'
-                            : fit.portfolioCorrelation > 0.75
-                            ? 'Hoch'
-                            : 'Moderat'
-                        })`
-                      : '–'
-                  }
-                  info={{
-                    title: 'Wochen-Korrelation zum bestehenden Depot',
-                    body: 'Misst auf Basis wöchentlicher Log-Renditen (vermeidet Zeitzonen-Verzerrungen zwischen US- und Xetra-Schlusskursen!), wie stark dieser Titel im Gleichlauf mit deinem aktuellen Depot schwankt (-1 bis +1).',
-                    tip: 'Unter 0,40 = echter Diversifikator; 0,40–0,75 = moderater Gleichlauf; über 0,75 = verstärkt bestehende Schwankungen.',
-                  }}
-                />
-                <MetricLine
-                  label="Zielgröße (Risk-Parity)"
-                  value={`~${fit.recommendedWeightPct.toFixed(1)} % (${formatCurrency(
-                    fit.recommendedAmountEur,
-                    ccy,
-                    privacyMode,
-                    { compact: true }
-                  )})`}
-                  info={{
-                    title: 'Volatilitäts-adjustierte Zielgröße',
-                    body: 'Berechnet eine vernünftige Zielgewichtung nach dem Risk-Parity-Prinzip: Schwankungsstärkere Titel erhalten automatisch kleinere Zielgewichte als ruhige Titel; bereits vorhandenes Direkt-/ETF-Exposure wird angerechnet.',
-                  }}
-                />
+
+              {/* Technicals, Analysts & Portfolio Fit */}
+              <div className="rounded-xl bg-slate-900/80 border border-slate-800/80 p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                  <span>Technik, Momentum, Analysten &amp; Depot-Fit</span>
+                  <InfoTip
+                    title="Charttechnik, Marktkonsens & Depot-Integration"
+                    body="Alle technischen Werte, die Korrelation und die empfohlene Positionsgröße werden direkt aus deinen aktuellen Kursen und deinem realen Depot berechnet — bei jedem Klick auf „Kurse“ live aktualisiert."
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums">
+                  <MetricLine
+                    label="SMA 20 / SMA 50"
+                    value={
+                      <MetricPair
+                        aText={t.distSma20Pct != null ? formatPercent(t.distSma20Pct) : '–'}
+                        aScore={scoreSmaDist(t.distSma20Pct, 20)}
+                        bText={t.distSma50Pct != null ? formatPercent(t.distSma50Pct) : '–'}
+                        bScore={scoreSmaDist(t.distSma50Pct, 50)}
+                      />
+                    }
+                    info={{
+                      title: 'Abstand zu SMA 20 & SMA 50',
+                      body: 'Prozentualer Abstand des aktuellen Kurses zur 20-Tage- (kurzfristig) bzw. 50-Tage-Durchschnittslinie (mittelfristig).',
+                      tip: 'Leicht negative Werte (-2 % bis -6 %) bei positivem SMA-200-Abstand sind oft gute Pullback-Einstiege.',
+                    }}
+                  />
+                  <MetricLine
+                    label="SMA 200 / Cross"
+                    value={
+                      <span className="inline-flex items-center gap-1">
+                        <ColoredVal
+                          text={t.distSma200Pct != null ? formatPercent(t.distSma200Pct) : '–'}
+                          score={scoreSmaDist(t.distSma200Pct, 200)}
+                        />
+                        <span className="text-slate-500">·</span>
+                        <ColoredVal
+                          text={t.goldenCross == null ? '–' : t.goldenCross ? 'Golden' : 'Death'}
+                          score={t.goldenCross == null ? null : t.goldenCross ? 1 : 0.05}
+                        />
+                      </span>
+                    }
+                    info={{
+                      title: '200-Tage-Linie & Golden/Death Cross',
+                      body: 'Über der SMA 200 gilt der langfristige Trend als intakt. „Golden“ bedeutet SMA 50 > SMA 200 (Aufwärtstrend), „Death“ bedeutet SMA 50 < SMA 200 (Abwärtstrend).',
+                    }}
+                  />
+                  <MetricLine
+                    label="RSI-14 / Bollinger %B"
+                    value={
+                      <MetricPair
+                        aText={t.rsi14 != null ? t.rsi14.toFixed(0) : '–'}
+                        aScore={scoreRsi14(t.rsi14)}
+                        bText={t.bbPercentB != null ? `${Math.round(t.bbPercentB * 100)} %` : '–'}
+                        bScore={scoreBollingerPctB(t.bbPercentB)}
+                      />
+                    }
+                    info={{
+                      title: 'Wilder RSI-14 & Bollinger %B',
+                      body: 'RSI-14 misst Überkauftheit (> 70) bzw. Überverkauftheit (< 30) der letzten 14 Handelstage. Bollinger %B zeigt die Lage innerhalb der 20-Tage-±2σ-Bänder (0 % = unteres Band, 100 % = oberes Band).',
+                      tip: 'RSI 30–50 und Bollinger %B < 30 % sprechen gegen Überhitzung.',
+                    }}
+                  />
+                  <MetricLine
+                    label="MACD-Histogramm"
+                    value={
+                      <ColoredVal
+                        text={
+                          t.macdHistogram != null
+                            ? `${t.macdHistogram >= 0 ? '+' : ''}${t.macdHistogram.toFixed(2)} (${
+                                t.macdHistogram >= 0 ? 'Bull' : 'Bear'
+                              })`
+                            : '–'
+                        }
+                        score={scoreMacdHist(t.macdHistogram)}
+                      />
+                    }
+                    info={{
+                      title: 'MACD-Histogramm (12, 26, 9)',
+                      body: 'Differenz zwischen der MACD-Linie (EMA 12 − EMA 26) und ihrer 9-Tage-Signallinie. Positive Werte („Bull“) zeigen zunehmendes Aufwärtsmomentum, negative („Bear“) Abwärtsdruck.',
+                    }}
+                  />
+                  <MetricLine
+                    label="Momentum 1M / 3M"
+                    value={
+                      <MetricPair
+                        aText={t.ret1MPct != null ? formatPercent(t.ret1MPct) : '–'}
+                        aScore={scoreMomentum(t.ret1MPct, '1M')}
+                        bText={t.ret3MPct != null ? formatPercent(t.ret3MPct) : '–'}
+                        bScore={scoreMomentum(t.ret3MPct, '3M')}
+                      />
+                    }
+                    info={{
+                      title: 'Kurz- & Mittelfrist-Momentum',
+                      body: 'Reine Kursentwicklung über den letzten Monat (30 Tage) und das letzte Quartal (91 Tage) auf Basis deiner Kurshistorie.',
+                    }}
+                  />
+                  <MetricLine
+                    label="12-1M Mom. / Rel. Stärke"
+                    value={
+                      <MetricPair
+                        aText={t.momentum12Ex1Pct != null ? formatPercent(t.momentum12Ex1Pct) : '–'}
+                        aScore={scoreMomentum(t.momentum12Ex1Pct, '12M')}
+                        bText={t.relStrength12MPct != null ? formatPercent(t.relStrength12MPct) : '–'}
+                        bScore={scoreRelStrength(t.relStrength12MPct)}
+                      />
+                    }
+                    info={{
+                      title: '12-1M Momentum & Relative Stärke',
+                      body: 'Das akademische 12-1M-Momentum (Jegadeesh & Titman) misst die Rendite von vor 12 Monaten bis vor 1 Monat (klammert kurzfristige 1M-Gegenbewegungen aus). Relative Stärke = 12M-Rendite minus 1J-TTWROR deines Depots.',
+                    }}
+                  />
+                  <MetricLine
+                    label="52W-Abstand / ATH-DD"
+                    value={
+                      <MetricPair
+                        aText={
+                          t.drawdownFrom52wHighPct != null ? formatPercent(t.drawdownFrom52wHighPct) : '–'
+                        }
+                        aScore={scoreDrawdown(t.drawdownFrom52wHighPct)}
+                        bText={t.drawdownFromAthPct != null ? formatPercent(t.drawdownFromAthPct) : '–'}
+                        bScore={scoreDrawdown(t.drawdownFromAthPct)}
+                      />
+                    }
+                    info={{
+                      title: 'Abstand zum 52-Wochen-Hoch & Allzeithoch',
+                      body: 'Zeigt, wie viel Prozent der Kurs aktuell unter seinem 52-Wochen-Hoch bzw. unter dem höchsten Kurs deiner gespeicherten Historie (ATH) liegt.',
+                    }}
+                  />
+                  <MetricLine
+                    label="Vola 1J / Sharpe / Beta"
+                    value={
+                      <span className="inline-flex items-center gap-1">
+                        <ColoredVal
+                          text={fmtNum(t.vol1YPct, 0, '%')}
+                          score={scoreVolatility1Y(t.vol1YPct)}
+                        />
+                        <span className="text-slate-600">/</span>
+                        <ColoredVal
+                          text={fmtNum(t.sharpe1Y, 2)}
+                          score={scoreSharpe1Y(t.sharpe1Y)}
+                        />
+                        <span className="text-slate-600">/</span>
+                        <ColoredVal text={fmtNum(f?.beta, 2)} score={scoreBeta(f?.beta)} />
+                      </span>
+                    }
+                    info={{
+                      title: 'Volatilität, Sharpe Ratio & Beta',
+                      body: 'Vola 1J = annualisierte Kursschwankung p.a.; Sharpe 1J = Überrendite über 2,5 % risikofreiem Zins je Risikoeinheit (> 1,0 sehr gut); Beta = Schwankungshebel gegenüber dem Gesamtmarkt (Beta 1,5 ≈ 50 % stärker als Markt).',
+                    }}
+                  />
+                  <MetricLine
+                    label="Kursziel 12M Ø"
+                    value={
+                      f?.targetPrice1Y != null ? (
+                        <span>
+                          <span className="text-slate-200">
+                            {f.targetPrice1Y.toFixed(2)} {f.currency}{' '}
+                          </span>
+                          <ColoredVal
+                            text={`(${formatPercent(f.targetUpsidePct)})`}
+                            score={scoreTargetUpside(f.targetUpsidePct)}
+                          />
+                        </span>
+                      ) : (
+                        '–'
+                      )
+                    }
+                    info={{
+                      title: 'Wall-Street-Konsenskursziel (12M)',
+                      body: 'Durchschnittliches 12-Monats-Kursziel der deckenden Investmentbank-Analysten in der Heimatwährung der Aktie samt implizitem Aufwärtspotenzial.',
+                    }}
+                  />
+                  <MetricLine
+                    label="Nächste Earnings"
+                    value={
+                      f?.nextEarningsDate ? (
+                        <ColoredVal
+                          text={`${formatShortDate(f.nextEarningsDate)}${
+                            ev.daysToEarnings != null ? ` (${ev.daysToEarnings}T)` : ''
+                          }`}
+                          score={scoreDaysToEarnings(ev.daysToEarnings)}
+                        />
+                      ) : (
+                        '–'
+                      )
+                    }
+                    info={{
+                      title: 'Nächster Quartalsbericht (Earnings)',
+                      body: 'Erwartetes Datum der nächsten Quartalszahlen. Liegt der Termin innerhalb von 14 Tagen, warnt das System automatisch vor erhöhtem Gap-Risiko.',
+                    }}
+                  />
+                  <MetricLine
+                    label="Korrelation zum Depot"
+                    value={
+                      fit.portfolioCorrelation != null ? (
+                        <ColoredVal
+                          text={`${fit.portfolioCorrelation.toFixed(2)} (${
+                            fit.portfolioCorrelation < 0.4
+                              ? 'Diversifikator'
+                              : fit.portfolioCorrelation > 0.75
+                              ? 'Hoch'
+                              : 'Moderat'
+                          })`}
+                          score={scoreCorrelation(fit.portfolioCorrelation)}
+                        />
+                      ) : (
+                        '–'
+                      )
+                    }
+                    info={{
+                      title: 'Wochen-Korrelation zum bestehenden Depot',
+                      body: 'Misst auf Basis wöchentlicher Log-Renditen (vermeidet Zeitzonen-Verzerrungen zwischen US- und Xetra-Schlusskursen!), wie stark dieser Titel im Gleichlauf mit deinem aktuellen Depot schwankt (-1 bis +1).',
+                      tip: 'Unter 0,40 = echter Diversifikator; 0,40–0,75 = moderater Gleichlauf; über 0,75 = verstärkt bestehende Schwankungen.',
+                    }}
+                  />
+                  <MetricLine
+                    label="Zielgröße (Risk-Parity)"
+                    value={
+                      <span
+                        className={
+                          fit.recommendedWeightPct > 0 ? 'text-slate-200' : 'text-slate-400'
+                        }
+                      >
+                        ~{fit.recommendedWeightPct.toFixed(1)} % (
+                        {formatCurrency(fit.recommendedAmountEur, ccy, privacyMode, {
+                          compact: true,
+                        })}
+                        )
+                      </span>
+                    }
+                    info={{
+                      title: 'Volatilitäts-adjustierte Zielgröße',
+                      body: 'Berechnet eine vernünftige Zielgewichtung nach dem Risk-Parity-Prinzip: Schwankungsstärkere Titel erhalten automatisch kleinere Zielgewichte als ruhige Titel; bereits vorhandenes Direkt-/ETF-Exposure wird angerechnet.',
+                    }}
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -1187,18 +1409,59 @@ function WatchlistCard({
   );
 }
 
+function ColoredVal({
+  text,
+  score,
+  className = '',
+}: {
+  text: string;
+  score: number | null | undefined;
+  className?: string;
+}) {
+  const isMissing = text === '–';
+  const color = isMissing ? undefined : scoreToGradientColor(score);
+  return (
+    <span
+      className={`${isMissing ? 'text-slate-500' : color ? '' : 'text-slate-200'} ${className}`}
+      style={color ? { color } : undefined}
+    >
+      {text}
+    </span>
+  );
+}
+
+function MetricPair({
+  aText,
+  aScore,
+  bText,
+  bScore,
+}: {
+  aText: string;
+  aScore: number | null | undefined;
+  bText: string;
+  bScore: number | null | undefined;
+}) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <ColoredVal text={aText} score={aScore} />
+      <span className="text-slate-600">/</span>
+      <ColoredVal text={bText} score={bScore} />
+    </span>
+  );
+}
+
 function MetricLine({
   label,
   value,
   info,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   info?: InfoTipContent;
 }) {
   return (
     <div className="flex flex-col py-0.5 border-b border-slate-800/50">
-      <span className="inline-flex items-center gap-1 text-[10px] text-slate-500">
+      <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
         <span className="truncate">{label}</span>
         {info && <InfoTip {...info} />}
       </span>
