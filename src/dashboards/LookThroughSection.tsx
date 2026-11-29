@@ -10,7 +10,11 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
-import { mapExtraEtfPayload, type LiveEtfData } from '../domain/etfDataMapper';
+import {
+  mapExtraEtfPayload,
+  mergeSwapWithPhysicalTwin,
+  type LiveEtfData,
+} from '../domain/etfDataMapper';
 import {
   classifySecurityLookThrough,
   computeLookThroughReport,
@@ -134,9 +138,11 @@ export function LookThroughSection({ snapshot, privacyMode }: LookThroughSection
     let done = 0;
     let lastErrorReason = '';
 
-    // Helper: fetch a single ETF ISIN — try direct CORS call to extraETF first (uses user's own IP,
-    // works even if Cloudflare Worker IPs are rate-limited), then fall back to /api/etf-info.
-    const fetchLiveEtfByIsin = async (isin: string): Promise<LiveEtfData | null> => {
+    // Deduplicated cache for physical-replication twin ETFs (used when a user holds synthetic swap ETFs
+    // whose extraETF breakdown only reports "TRS <Index Name>" instead of real individual stocks)
+    const twinFetchMap = new Map<string, Promise<LiveEtfData | null>>();
+
+    const fetchRawEtfByIsin = async (isin: string): Promise<LiveEtfData | null> => {
       // 1) Direct browser fetch (extraetf.com sends Access-Control-Allow-Origin: *; no custom headers -> no preflight)
       try {
         const directResp = await fetch(
@@ -174,6 +180,33 @@ export function LookThroughSection({ snapshot, privacyMode }: LookThroughSection
       }
 
       return null;
+    };
+
+    const fetchLiveEtfByIsin = async (isin: string): Promise<LiveEtfData | null> => {
+      const data = await fetchRawEtfByIsin(isin);
+      if (!data) return null;
+
+      // If this is a synthetic swap ETF (e.g. Amundi/Lyxor reporting only "TRS MSCI ACWI NR USD"),
+      // automatically fetch its physical-replication twin ETF on the same index for real Top-10 holdings & currencies!
+      if (
+        data.isSyntheticSwap &&
+        data.topHoldings.length === 0 &&
+        data.physicalTwinIsin &&
+        data.physicalTwinIsin !== data.isin
+      ) {
+        const twinIsin = data.physicalTwinIsin;
+        let twinPromise = twinFetchMap.get(twinIsin);
+        if (!twinPromise) {
+          twinPromise = fetchRawEtfByIsin(twinIsin);
+          twinFetchMap.set(twinIsin, twinPromise);
+        }
+        const twinData = await twinPromise;
+        if (twinData && twinData.topHoldings.length > 0) {
+          return mergeSwapWithPhysicalTwin(data, twinData);
+        }
+      }
+
+      return data;
     };
 
     // Fetch in concurrent batches of 4 for speed without hammering upstream

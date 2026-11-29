@@ -22,6 +22,173 @@ export interface LiveEtfData {
   currencies: Partial<Record<CurrencyBucket, number>>;
   sectors: Partial<Record<SectorBucket, number>>;
   topHoldings: LiveEtfHolding[];
+  /** True when the ETF's raw breakdown reported synthetic TRS/Swap derivatives instead of real equities */
+  isSyntheticSwap?: boolean;
+  /** Index name reported by provider or extracted from TRS swap line */
+  indexName?: string;
+  /** Suggested physical-replication twin ETF ISIN for live constituent look-through */
+  physicalTwinIsin?: string;
+  /** Set once constituents/currencies were resolved live via a physical twin ETF */
+  resolvedViaTwinIsin?: string;
+}
+
+/**
+ * Detects synthetic swap / derivative / collateral entries that providers (e.g. Amundi/Lyxor swap ETFs)
+ * emit in place of individual index constituents (like "TRS MSCI ACWI NR USD", "TRS NASDAQ 100 NR USD").
+ */
+export function isSyntheticSwapHoldingName(name: string): boolean {
+  const upper = name.trim().toUpperCase();
+  if (!upper) return true;
+  if (/^(?:TRS|SWAP|TOTAL RETURN SWAP|INDEX SWAP|UNFUNDED SWAP)\b/.test(upper)) return true;
+  if (/\bTRS\b/.test(upper) && /\b(NR|TR|PR|USD|EUR|INDEX|MSCI|NASDAQ|STOXX|S&P|FTSE)\b/.test(upper)) {
+    return true;
+  }
+  if (/\b(TOTAL RETURN SWAP|INDEX SWAP|EQUITY SWAP|CASH COLLATERAL|FX FORWARD|INDEX FUTURE)\b/.test(upper)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Maps a swap ETF's underlying index name (or TRS swap label / fund name) to a widely-held
+ * 100% physical-replication UCITS ETF ISIN on extraETF so we can fetch live real constituents
+ * and true underlying currency exposure.
+ */
+export function resolvePhysicalTwinIsin(
+  indexName?: string,
+  swapHoldingName?: string,
+  fondName?: string
+): string | null {
+  const haystack = `${indexName || ''} | ${swapHoldingName || ''} | ${fondName || ''}`.toUpperCase();
+  if (!haystack.trim()) return null;
+
+  // Sector-specific MSCI World indices (must come before generic MSCI World!)
+  if (haystack.includes('MSCI WORLD') && (haystack.includes('INFORMATION TECH') || haystack.includes('INFO TECH') || haystack.includes('WORLD/IT'))) {
+    return 'IE00BM67HT60'; // Xtrackers MSCI World Information Technology (physical)
+  }
+  if (haystack.includes('MSCI WORLD') && (haystack.includes('HEALTH CARE') || haystack.includes('HEALTHCARE'))) {
+    return 'IE00BM67HK77'; // Xtrackers MSCI World Health Care (physical)
+  }
+  if (haystack.includes('MSCI WORLD') && haystack.includes('FINANCIAL')) {
+    return 'IE00BM67HL84';
+  }
+  if (haystack.includes('MSCI WORLD') && haystack.includes('CONSUMER DISCRETIONARY')) {
+    return 'IE00BM67HP23';
+  }
+  if (haystack.includes('MSCI WORLD') && haystack.includes('CONSUMER STAPLES')) {
+    return 'IE00BM67HN09';
+  }
+  if (haystack.includes('MSCI WORLD') && haystack.includes('INDUSTRIAL')) {
+    return 'IE00BM67HV82';
+  }
+  if (haystack.includes('MSCI WORLD') && haystack.includes('ENERGY')) {
+    return 'IE00BM67HM91';
+  }
+  if (haystack.includes('MSCI WORLD') && haystack.includes('UTILIT')) {
+    return 'IE00BM67HQ30';
+  }
+  if (haystack.includes('MSCI WORLD') && haystack.includes('MATERIAL')) {
+    return 'IE00BM67HS53';
+  }
+  if (haystack.includes('MSCI WORLD') && haystack.includes('COMMUNICATION')) {
+    return 'IE00BM67HR47';
+  }
+  if (haystack.includes('MSCI WORLD') && haystack.includes('SMALL CAP')) {
+    return 'IE00BF4RFH31';
+  }
+
+  // Broad & regional indices
+  if (haystack.includes('NASDAQ 100') || haystack.includes('NASDAQ-100') || haystack.includes('NDX')) {
+    return 'IE00B53SZB19'; // iShares Nasdaq 100 UCITS ETF (physical)
+  }
+  if (haystack.includes('ACWI IMI')) {
+    return 'IE00B3YLTY66'; // SPDR MSCI ACWI IMI (physical)
+  }
+  if (haystack.includes('ACWI') || haystack.includes('ALL COUNTRY WORLD')) {
+    return 'IE00B6R52259'; // iShares MSCI ACWI UCITS ETF (physical)
+  }
+  if (haystack.includes('FTSE ALL-WORLD') || haystack.includes('FTSE ALL WORLD')) {
+    return 'IE00BK5BQT80'; // Vanguard FTSE All-World (physical)
+  }
+  if (haystack.includes('S&P 500') || haystack.includes('S&P500')) {
+    return 'IE00B5BMR087'; // iShares Core S&P 500 (physical)
+  }
+  if (haystack.includes('MSCI EMERGING') || haystack.includes('MSCI EM ')) {
+    return 'IE00BKM4GZ66'; // iShares Core MSCI EM IMI (physical)
+  }
+  if (haystack.includes('MSCI USA')) {
+    return 'IE00B52SFT06'; // iShares MSCI USA (physical)
+  }
+  if (haystack.includes('STOXX EUROPE 600') || haystack.includes('STOXX 600')) {
+    return 'DE0002635307'; // iShares STOXX Europe 600 (physical)
+  }
+  if (haystack.includes('EURO STOXX 50')) {
+    return 'IE00B53L3W79'; // iShares Core EURO STOXX 50 (physical)
+  }
+  if (haystack.includes('MSCI EUROPE')) {
+    return 'IE00B4K48X80'; // iShares Core MSCI Europe (physical)
+  }
+  if (haystack.includes('MSCI WORLD')) {
+    return 'IE00B4L5Y983'; // iShares Core MSCI World (physical)
+  }
+  if (haystack.includes('MSCI JAPAN') || haystack.includes('TOPIX')) {
+    return 'IE00B4L5YX21'; // iShares Core MSCI Japan IMI (physical)
+  }
+  if (haystack.includes('MSCI INDIA')) {
+    return 'IE00BZCQB185';
+  }
+  if (haystack.includes('MSCI CHINA')) {
+    return 'IE00BJ5JPG56';
+  }
+  if (haystack.includes('RUSSELL 2000')) {
+    return 'IE00BJ38QD84';
+  }
+  if (haystack.includes('DAX')) {
+    return 'DE0005933931';
+  }
+  if (haystack.includes('FTSE 100')) {
+    return 'IE0005042456';
+  }
+  if (haystack.includes('WATER')) {
+    return 'IE00B1TXK627';
+  }
+  if (haystack.includes('CLEAN ENERGY') || haystack.includes('NEW ENERGY')) {
+    return 'IE00B1XNHC34';
+  }
+  if (haystack.includes('SEMICONDUCTOR')) {
+    return 'IE000I8KRLL9';
+  }
+  if (haystack.includes('ROBOTICS') || haystack.includes('AUTOMATION')) {
+    return 'IE00BYZK4552';
+  }
+
+  return null;
+}
+
+/**
+ * Merges a synthetic swap ETF's metadata (ISIN, real TER, name, regions/sectors) with its
+ * physical-replication twin ETF's real live Top-10 holdings and underlying currency exposure.
+ */
+export function mergeSwapWithPhysicalTwin(
+  swapData: LiveEtfData,
+  twinData: LiveEtfData
+): LiveEtfData {
+  const hasRealCurrencies =
+    Object.keys(swapData.currencies).length > 0 &&
+    (swapData.currencies['Sonstige'] ?? 0) < 0.95;
+
+  return {
+    ...swapData,
+    updatedAt: twinData.updatedAt || swapData.updatedAt,
+    regions:
+      Object.keys(swapData.regions).length > 0 ? swapData.regions : twinData.regions,
+    sectors:
+      Object.keys(swapData.sectors).length > 0 ? swapData.sectors : twinData.sectors,
+    currencies: hasRealCurrencies ? swapData.currencies : twinData.currencies,
+    topHoldings: twinData.topHoldings,
+    isSyntheticSwap: true,
+    resolvedViaTwinIsin: twinData.isin,
+  };
 }
 
 const EUROPE_CODES = new Set([
@@ -102,7 +269,7 @@ export function mapExtraEtfPayload(isin: string, item: any): LiveEtfData | null 
     rawRegions[bucket] = (rawRegions[bucket] ?? 0) + val;
   }
 
-  // 3. Currencies from currency_allocations
+  // 3. Currencies from currency_allocations (ignore "Unbekannt"/"Unknown" emitted for swap ETFs)
   const rawCurrencies: Record<string, number> = {};
   const currencyList: Array<{ code?: string; value?: number }> = Array.isArray(pb.currency_allocations)
     ? pb.currency_allocations
@@ -110,7 +277,7 @@ export function mapExtraEtfPayload(isin: string, item: any): LiveEtfData | null 
   for (const c of currencyList) {
     const code = String(c.code || '').toUpperCase();
     const val = Number(c.value) || 0;
-    if (val <= 0) continue;
+    if (val <= 0 || !code || code === 'UNBEKANNT' || code === 'UNKNOWN' || code === 'OTHER') continue;
     let bucket: CurrencyBucket = 'Sonstige';
     if (code === 'EUR') bucket = 'EUR';
     else if (code === 'USD') bucket = 'USD';
@@ -144,13 +311,20 @@ export function mapExtraEtfPayload(isin: string, item: any): LiveEtfData | null 
     rawSectors[bucket] = (rawSectors[bucket] ?? 0) + val;
   }
 
-  // 5. Top holdings from pb.items
+  // 5. Top holdings from pb.items — filter out synthetic TRS / Swap derivative lines
   const topHoldings: LiveEtfHolding[] = [];
+  let sawSyntheticSwap = false;
+  let swapHoldingLabel = '';
   if (Array.isArray(pb.items)) {
     for (const h of pb.items) {
       const wPct = Number(h.weight) || 0;
       const name = String(h.name || h.name_short || '').trim();
       if (!name || wPct <= 0) continue;
+      if (isSyntheticSwapHoldingName(name)) {
+        sawSyntheticSwap = true;
+        if (!swapHoldingLabel) swapHoldingLabel = name;
+        continue;
+      }
       topHoldings.push({
         isin: String(h.isin || '').trim().toUpperCase(),
         name,
@@ -159,13 +333,20 @@ export function mapExtraEtfPayload(isin: string, item: any): LiveEtfData | null 
     }
   }
 
+  const indexName = String(item.index_name || '').trim() || swapHoldingLabel || undefined;
+  const fondName = String(item.fondname || item.fondname_shareclass || isin);
+  const isSyntheticSwap = sawSyntheticSwap || (topHoldings.length === 0 && stockPct >= 50);
+  const physicalTwinIsin = isSyntheticSwap
+    ? resolvePhysicalTwinIsin(indexName, swapHoldingLabel, fondName) ?? undefined
+    : undefined;
+
   const terNum = item.ter != null ? Number(item.ter) : null;
   const updatedAt =
     String(pb.index_date_last_update || item.nav_date || new Date().toISOString().slice(0, 10)).slice(0, 10);
 
   return {
     isin: isin.toUpperCase(),
-    name: String(item.fondname || item.fondname_shareclass || isin),
+    name: fondName,
     updatedAt,
     fetchedAt: Date.now(),
     terPct: terNum != null && Number.isFinite(terNum) ? terNum : null,
@@ -174,6 +355,9 @@ export function mapExtraEtfPayload(isin: string, item: any): LiveEtfData | null 
     currencies: normalizeWeights<CurrencyBucket>(rawCurrencies),
     sectors: normalizeWeights<SectorBucket>(rawSectors),
     topHoldings,
+    isSyntheticSwap: isSyntheticSwap || undefined,
+    indexName,
+    physicalTwinIsin,
   };
 }
 

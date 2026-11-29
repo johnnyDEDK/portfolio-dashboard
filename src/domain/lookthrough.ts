@@ -1,4 +1,8 @@
-import { canonicalizeCompanyName, type LiveEtfData } from './etfDataMapper';
+import {
+  canonicalizeCompanyName,
+  isSyntheticSwapHoldingName,
+  type LiveEtfData,
+} from './etfDataMapper';
 import type { AccountBalance, SecurityHolding } from './types';
 
 export type AssetBucket =
@@ -499,18 +503,30 @@ export function classifySecurityLookThrough(
   const name = holding.security.name ?? '';
   const upper = name.toUpperCase();
 
-  // 0. Fresh Live ETF data from IndexedDB cache (fetched via /api/etf-info)
+  // 0. Fresh Live ETF data from IndexedDB cache (fetched directly or via /api/etf-info)
   const live = isin && liveCache ? liveCache[isin] : undefined;
   if (live) {
     const topStocks: Record<string, number> = {};
     for (const item of live.topHoldings) {
+      // Defensive filter: never pollute Top-Einzeltitel with synthetic TRS/Swap entries (even from older caches)
+      if (isSyntheticSwapHoldingName(item.name)) continue;
       const canonical = canonicalizeCompanyName(item.name, item.isin);
       topStocks[canonical] = (topStocks[canonical] ?? 0) + item.weight;
     }
     const fallback = ISIN_PROFILES[isin];
+    const hasValidCurrencies =
+      Object.keys(live.currencies).length > 0 && (live.currencies['Sonstige'] ?? 0) < 0.95;
+    const validHoldingCount = Object.keys(topStocks).length;
+
+    const label = live.resolvedViaTwinIsin
+      ? `Live via Index-Zwilling (${validHoldingCount} Top-Titel)`
+      : validHoldingCount > 0
+      ? `Live-ETF-Daten (${validHoldingCount} Top-Titel)`
+      : 'Live-Regionen + Index-Fallback (Swap-ETF)';
+
     return {
       source: 'live',
-      label: `Live-ETF-Daten (${live.topHoldings.length} Top-Titel)`,
+      label,
       updatedAt: live.updatedAt,
       assetClass:
         Object.keys(live.assetClass).length > 0
@@ -520,15 +536,14 @@ export function classifySecurityLookThrough(
         Object.keys(live.regions).length > 0
           ? live.regions
           : fallback?.regions ?? { 'USA / Nordamerika': 1 },
-      currencies:
-        Object.keys(live.currencies).length > 0
-          ? live.currencies
-          : fallback?.currencies ?? { USD: 1 },
+      currencies: hasValidCurrencies
+        ? live.currencies
+        : fallback?.currencies ?? { USD: 1 },
       sectors:
         Object.keys(live.sectors).length > 0
           ? live.sectors
           : fallback?.sectors ?? { 'IT & Technologie': 1 },
-      topStocks: Object.keys(topStocks).length > 0 ? topStocks : fallback?.topStocks,
+      topStocks: validHoldingCount > 0 ? topStocks : fallback?.topStocks,
     };
   }
 
