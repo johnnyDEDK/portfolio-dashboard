@@ -69,21 +69,36 @@ export function SecurityDetailModal({
     const prices = holding.security.prices;
     if (prices.length === 0) return [];
 
-    // Find buy & sell dates/implied prices
-    const buyByDate = new Map<string, number>();
-    const sellByDate = new Map<string, number>();
+    // Compute share-weighted execution price per date for buys & sells (in transaction/base currency)
+    const buyAgg = new Map<string, { amount: number; shares: number }>();
+    const sellAgg = new Map<string, { amount: number; shares: number }>();
     let firstTxDate = prices[0].date;
 
     for (const tx of secTxs) {
       if (tx.date < firstTxDate) firstTxDate = tx.date;
       if ((tx.type === 'PURCHASE' || tx.type === 'INBOUND_DELIVERY') && tx.shares > 0) {
-        buyByDate.set(tx.date, tx.amount / tx.shares);
+        const prev = buyAgg.get(tx.date) ?? { amount: 0, shares: 0 };
+        prev.amount += tx.amount;
+        prev.shares += tx.shares;
+        buyAgg.set(tx.date, prev);
       } else if ((tx.type === 'SALE' || tx.type === 'OUTBOUND_DELIVERY') && tx.shares > 0) {
-        sellByDate.set(tx.date, tx.amount / tx.shares);
+        const prev = sellAgg.get(tx.date) ?? { amount: 0, shares: 0 };
+        prev.amount += tx.amount;
+        prev.shares += tx.shares;
+        sellAgg.set(tx.date, prev);
       }
     }
 
-    // Filter price series from ~30 days before earliest transaction (if transactions exist)
+    const buyByDate = new Map<string, number>();
+    for (const [d, agg] of buyAgg.entries()) {
+      buyByDate.set(d, agg.amount / agg.shares);
+    }
+    const sellByDate = new Map<string, number>();
+    for (const [d, agg] of sellAgg.entries()) {
+      sellByDate.set(d, agg.amount / agg.shares);
+    }
+
+    // Filter price series from earliest transaction (if transactions exist)
     const earliestTx = secTxs.length > 0 ? secTxs[secTxs.length - 1].date : prices[0].date;
     const filtered = prices.filter((p) => p.date >= earliestTx || p.date >= prices[Math.max(0, prices.length - 260)].date);
     const source = filtered.length >= 20 ? filtered : prices;
@@ -95,25 +110,26 @@ export function SecurityDetailModal({
 
     for (let i = 0; i < source.length; i++) {
       const p = source[i];
-      const hasBuy = buyByDate.has(p.date);
-      const hasSell = sellByDate.has(p.date);
-      if (i % step === 0 || i === source.length - 1 || hasBuy || hasSell) {
+      const buyExec = buyByDate.get(p.date);
+      const sellExec = sellByDate.get(p.date);
+      if (i % step === 0 || i === source.length - 1 || buyExec != null || sellExec != null) {
         seenDates.add(p.date);
         rows.push({
           date: p.date,
           close: Number(p.close.toFixed(4)),
-          buyPrice: hasBuy ? Number(p.close.toFixed(4)) : undefined,
-          sellPrice: hasSell ? Number(p.close.toFixed(4)) : undefined,
+          // Plot markers at the ACTUAL execution price (so a single purchase sits exactly on the FIFO Ø line)
+          buyPrice: buyExec != null ? Number(buyExec.toFixed(4)) : undefined,
+          sellPrice: sellExec != null ? Number(sellExec.toFixed(4)) : undefined,
         });
       }
     }
 
     // Attach buy/sell markers whose date fell on a weekend/holiday to nearest next trading day
     const attachNearest = (map: Map<string, number>, key: 'buyPrice' | 'sellPrice') => {
-      for (const [txDate] of map.entries()) {
+      for (const [txDate, execPrice] of map.entries()) {
         if (seenDates.has(txDate)) continue;
         const target = rows.find((r) => r.date >= txDate) ?? rows[rows.length - 1];
-        if (target) target[key] = target.close;
+        if (target) target[key] = Number(execPrice.toFixed(4));
       }
     };
     attachNearest(buyByDate, 'buyPrice');
@@ -172,7 +188,20 @@ export function SecurityDetailModal({
                     : 'text-rose-400'
                 }`}
               >
-                {formatPercent(holding.xirrPct)}
+                {formatPercent(holding.xirrPct)}{' '}
+                <span className="text-[10px] font-medium text-slate-500">inkl. Div.</span>
+              </div>
+              <div
+                className={`text-[11px] font-semibold tabular-nums mt-0.5 ${
+                  holding.xirrExDivPct == null
+                    ? 'text-slate-500'
+                    : holding.xirrExDivPct >= 0
+                    ? 'text-emerald-400/80'
+                    : 'text-rose-400/80'
+                }`}
+              >
+                {formatPercent(holding.xirrExDivPct)}{' '}
+                <span className="text-[10px] font-normal text-slate-500">exkl. Div.</span>
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
@@ -249,10 +278,10 @@ export function SecurityDetailModal({
                       formatter={(val, name) => {
                         const label =
                           name === 'buyPrice'
-                            ? 'Kauf-Tag'
+                            ? 'Kaufkurs (Ausführung)'
                             : name === 'sellPrice'
-                            ? 'Verkauf-Tag'
-                            : 'Kurs';
+                            ? 'Verkaufskurs (Ausführung)'
+                            : 'Kurs (Schluss)';
                         return [formatCurrency(Number(val ?? 0), ccy, false), label];
                       }}
                     />

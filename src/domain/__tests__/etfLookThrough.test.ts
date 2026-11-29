@@ -101,6 +101,7 @@ describe('Swap ETF physical twin resolution & Look-Through sanitization', () => 
       feesPaid: 0,
       taxesPaid: 0,
       xirrPct: 10,
+      xirrExDivPct: 8,
       weightPct: 100,
       dayChangePct: null,
       dayChangeValue: null,

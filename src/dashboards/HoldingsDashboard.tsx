@@ -5,7 +5,7 @@ import { formatCurrency, formatPercent, formatShares } from '../components/Forma
 import { InfoTip } from '../components/InfoTip';
 import { SecurityDetailModal } from '../components/SecurityDetailModal';
 
-type SortKey = 'marketValue' | 'xirrPct' | 'unrealizedGainPct' | 'unrealizedGain' | 'dayChangePct' | 'dividends' | 'name';
+type SortKey = 'marketValue' | 'xirrPct' | 'xirrExDivPct' | 'unrealizedGainPct' | 'unrealizedGain' | 'dayChangePct' | 'dividends' | 'name';
 
 interface HoldingsDashboardProps {
   snapshot: PortfolioSnapshot;
@@ -41,6 +41,8 @@ export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardPr
           return b.marketValue - a.marketValue;
         case 'xirrPct':
           return (b.xirrPct ?? -999) - (a.xirrPct ?? -999);
+        case 'xirrExDivPct':
+          return (b.xirrExDivPct ?? -999) - (a.xirrExDivPct ?? -999);
         case 'unrealizedGainPct':
           return b.unrealizedGainPct - a.unrealizedGainPct;
         case 'unrealizedGain':
@@ -101,7 +103,8 @@ export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardPr
             {(
               [
                 ['marketValue', 'Wert'],
-                ['xirrPct', 'XIRR p.a.'],
+                ['xirrPct', 'XIRR inkl. Div.'],
+                ['xirrExDivPct', 'XIRR exkl. Div.'],
                 ['unrealizedGainPct', 'Rendite %'],
                 ['unrealizedGain', 'Gewinn €'],
                 ['dayChangePct', 'Heute %'],
@@ -287,7 +290,7 @@ function HoldingRow({
             </>
           )}
           <div>
-            <div className="text-slate-500">XIRR (p.a.)</div>
+            <div className="text-slate-500">XIRR inkl. Div. (p.a.)</div>
             <div
               className={`font-semibold tabular-nums mt-0.5 ${
                 h.xirrPct == null
@@ -298,6 +301,20 @@ function HoldingRow({
               }`}
             >
               {formatPercent(h.xirrPct)}
+            </div>
+          </div>
+          <div>
+            <div className="text-slate-500">XIRR exkl. Div. (p.a.)</div>
+            <div
+              className={`font-semibold tabular-nums mt-0.5 ${
+                h.xirrExDivPct == null
+                  ? 'text-slate-400'
+                  : h.xirrExDivPct >= 0
+                  ? 'text-emerald-400'
+                  : 'text-rose-400'
+              }`}
+            >
+              {formatPercent(h.xirrExDivPct)}
             </div>
           </div>
           <div>

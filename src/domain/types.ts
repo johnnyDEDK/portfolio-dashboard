@@ -163,7 +163,8 @@ export interface SecurityHolding {
   dividendsReceived: number;
   feesPaid: number;
   taxesPaid: number;
-  xirrPct: number | null; // annualized XIRR p.a. for this security
+  xirrPct: number | null; // annualized XIRR p.a. incl. dividends for this security
+  xirrExDivPct: number | null; // annualized XIRR p.a. excl. dividends (pure price/trade return)
   weightPct: number; // 0..100 of total securities or total net worth
   dayChangePct: number | null;
   dayChangeValue: number | null;

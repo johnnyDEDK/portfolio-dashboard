@@ -15,6 +15,7 @@ interface SecurityAccumulator {
   taxesPaid: number;
   lastPurchasePriceInBase: number;
   cashflows: Array<{ day: number; amount: number }>;
+  cashflowsExDiv: Array<{ day: number; amount: number }>;
 }
 
 export interface HoldingsResult {
@@ -43,6 +44,7 @@ export function calculateHoldingsAndAccounts(
         taxesPaid: 0,
         lastPurchasePriceInBase: 0,
         cashflows: [],
+        cashflowsExDiv: [],
       };
       secAcc.set(uuid, acc);
     }
@@ -94,6 +96,7 @@ export function calculateHoldingsAndAccounts(
           acc.feesPaid += txFeesBase;
           acc.taxesPaid += txTaxesBase;
           acc.cashflows.push({ day, amount: -amountBase });
+          acc.cashflowsExDiv.push({ day, amount: -amountBase });
         }
         break;
       }
@@ -107,6 +110,7 @@ export function calculateHoldingsAndAccounts(
           acc.feesPaid += txFeesBase;
           acc.taxesPaid += txTaxesBase;
           acc.cashflows.push({ day, amount: -amountBase });
+          acc.cashflowsExDiv.push({ day, amount: -amountBase });
         }
         break;
       }
@@ -120,6 +124,7 @@ export function calculateHoldingsAndAccounts(
           acc.feesPaid += txFeesBase;
           acc.taxesPaid += txTaxesBase;
           acc.cashflows.push({ day, amount: amountBase });
+          acc.cashflowsExDiv.push({ day, amount: amountBase });
         }
         break;
       }
@@ -132,6 +137,7 @@ export function calculateHoldingsAndAccounts(
           acc.feesPaid += txFeesBase;
           acc.taxesPaid += txTaxesBase;
           acc.cashflows.push({ day, amount: amountBase });
+          acc.cashflowsExDiv.push({ day, amount: amountBase });
         }
         break;
       }
@@ -159,10 +165,12 @@ export function calculateHoldingsAndAccounts(
           if (tx.type === 'TAX_REFUND') {
             acc.taxesPaid -= amountBase;
             acc.cashflows.push({ day, amount: amountBase });
+            acc.cashflowsExDiv.push({ day, amount: amountBase });
           }
           if (tx.type === 'FEE_REFUND') {
             acc.feesPaid -= amountBase;
             acc.cashflows.push({ day, amount: amountBase });
+            acc.cashflowsExDiv.push({ day, amount: amountBase });
           }
         }
         break;
@@ -189,6 +197,7 @@ export function calculateHoldingsAndAccounts(
           const acc = getAcc(tx.securityUuid);
           acc.taxesPaid += amountBase;
           acc.cashflows.push({ day, amount: -amountBase });
+          acc.cashflowsExDiv.push({ day, amount: -amountBase });
         }
         break;
       }
@@ -198,6 +207,7 @@ export function calculateHoldingsAndAccounts(
           const acc = getAcc(tx.securityUuid);
           acc.feesPaid += amountBase;
           acc.cashflows.push({ day, amount: -amountBase });
+          acc.cashflowsExDiv.push({ day, amount: -amountBase });
         }
         break;
       }
@@ -246,13 +256,18 @@ export function calculateHoldingsAndAccounts(
       dayChangeValue = shares * (currentPriceInBase - prevInBase);
     }
 
-    // Per-security annualized XIRR (includes buys, sells, dividends, taxes/fees + current value)
+    // Per-security annualized XIRR (incl. dividends vs. excl. dividends)
     const xirrFlows = [...acc.cashflows];
+    const xirrFlowsExDiv = [...acc.cashflowsExDiv];
     if (isOpen && marketValue > 0.01) {
       xirrFlows.push({ day: asOfEpochDay, amount: marketValue });
+      xirrFlowsExDiv.push({ day: asOfEpochDay, amount: marketValue });
     }
     const rawXirr = computeXirr(xirrFlows);
     const xirrPct = rawXirr != null && Math.abs(rawXirr) < 10 ? rawXirr * 100 : null;
+    const rawXirrExDiv = computeXirr(xirrFlowsExDiv);
+    const xirrExDivPct =
+      rawXirrExDiv != null && Math.abs(rawXirrExDiv) < 10 ? rawXirrExDiv * 100 : null;
 
     const holding: SecurityHolding = {
       security,
@@ -269,6 +284,7 @@ export function calculateHoldingsAndAccounts(
       feesPaid: acc.feesPaid,
       taxesPaid: acc.taxesPaid,
       xirrPct,
+      xirrExDivPct,
       weightPct: 0,
       dayChangePct,
       dayChangeValue,

@@ -191,6 +191,13 @@ describe('domain calculation engine', () => {
         standaloneFees;
       expect(perfAll.totalGain).toBeCloseTo(reconstructedGain, 0);
 
+      // Verify per-holding XIRR incl. vs excl. dividends
+      const divPaying = snap.holdings.find(
+        (h) => h.dividendsReceived > 50 && h.xirrPct != null && h.xirrExDivPct != null
+      );
+      expect(divPaying).toBeDefined();
+      expect(divPaying!.xirrPct!).toBeGreaterThan(divPaying!.xirrExDivPct!);
+
       // Benchmark comparison on real portfolio file
       expect(snap.benchmarkCandidates.length).toBeGreaterThan(5);
       const topTwo = snap.benchmarkCandidates.slice(0, 2).map((c) => c.id);
