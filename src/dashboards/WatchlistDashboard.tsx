@@ -583,9 +583,19 @@ function WatchlistCard({
                   Earnings in {ev.daysToEarnings}T
                 </span>
               )}
-              {fit.totalExistingExposurePct >= 0.5 && (
-                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/25 shrink-0">
+              {fit.totalExistingExposurePct >= 0.1 && (
+                <span
+                  className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/25 shrink-0"
+                  title={
+                    fit.indirectSources.length > 0
+                      ? `Indirekt über ETFs: ${fit.indirectSources.join(', ')}`
+                      : 'Direkt im Depot enthalten'
+                  }
+                >
                   Im Depot: {fit.totalExistingExposurePct.toFixed(1)} %
+                  {fit.alreadyOwnedDirectPct < 0.05 && fit.alreadyOwnedIndirectEtfPct >= 0.1
+                    ? ' (ETFs)'
+                    : ''}
                 </span>
               )}
             </div>
@@ -1347,11 +1357,53 @@ function WatchlistCard({
                       </span>
                     }
                     info={{
-                      title: 'Volatilitäts-adjustierte Zielgröße',
-                      body: 'Berechnet eine vernünftige Zielgewichtung nach dem Risk-Parity-Prinzip: Schwankungsstärkere Titel erhalten automatisch kleinere Zielgewichte als ruhige Titel; bereits vorhandenes Direkt-/ETF-Exposure wird angerechnet.',
+                      title: 'Volatilitäts-adjustierte Zielgröße & Bestehendes Exposure',
+                      body:
+                        fit.totalExistingExposurePct >= 0.05
+                          ? `Berechnet eine vernünftige Zielgewichtung nach dem Risk-Parity-Prinzip abzüglich deines bereits bestehenden Depot-Exposures von ${fit.totalExistingExposurePct.toFixed(
+                              2
+                            )} % (${formatCurrency(fit.totalExistingExposureEur, ccy, privacyMode, {
+                              compact: true,
+                            })}${
+                              fit.indirectSources.length > 0
+                                ? ` via ${fit.indirectSources.slice(0, 4).join(', ')}${
+                                    fit.indirectSources.length > 4
+                                      ? ` +${fit.indirectSources.length - 4} weitere`
+                                      : ''
+                                  }`
+                                : ''
+                            }).`
+                          : 'Berechnet eine vernünftige Zielgewichtung nach dem Risk-Parity-Prinzip: Schwankungsstärkere Titel erhalten automatisch kleinere Zielgewichte als ruhige Titel; bereits vorhandenes Direkt-/ETF-Exposure wird angerechnet.',
                     }}
                   />
                 </div>
+                {fit.totalExistingExposurePct >= 0.05 && (
+                  <div className="pt-1.5 border-t border-slate-800/60 text-[11px] text-sky-300/90 flex flex-wrap items-center justify-between gap-1">
+                    <span>
+                      Bereits im Depot:{' '}
+                      <strong className="tabular-nums">
+                        {fit.totalExistingExposurePct.toFixed(2)} % (
+                        {formatCurrency(fit.totalExistingExposureEur, ccy, privacyMode, {
+                          compact: true,
+                        })}
+                        )
+                      </strong>
+                      {fit.alreadyOwnedDirectPct >= 0.05 && fit.alreadyOwnedIndirectEtfPct >= 0.05
+                        ? ` · Direkt ${fit.alreadyOwnedDirectPct.toFixed(1)} % + ETFs ${fit.alreadyOwnedIndirectEtfPct.toFixed(1)} %`
+                        : fit.alreadyOwnedIndirectEtfPct >= 0.05
+                        ? ' via ETFs'
+                        : ' direkt'}
+                    </span>
+                    {fit.indirectSources.length > 0 && (
+                      <span className="text-[10px] text-slate-400 truncate max-w-full">
+                        {fit.indirectSources.slice(0, 3).join(', ')}
+                        {fit.indirectSources.length > 3
+                          ? ` +${fit.indirectSources.length - 3}`
+                          : ''}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>

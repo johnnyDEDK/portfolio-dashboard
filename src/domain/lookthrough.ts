@@ -289,8 +289,72 @@ const IDX_EUROPE_600: Omit<SecurityLookThroughProfile, 'source'> = {
     Roche: 0.019,
     Novartis: 0.019,
     LVMH: 0.015,
+    Siemens: 0.014,
     Allianz: 0.011,
     'Münchener Rück': 0.007,
+  },
+};
+
+const IDX_EURO_STOXX_50: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'EURO STOXX 50 (Eurozone Blue Chips)',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { Europa: 1.0 },
+  currencies: { EUR: 1.0 },
+  sectors: {
+    Finanzen: 0.22,
+    Industrie: 0.19,
+    'IT & Technologie': 0.17,
+    Konsum: 0.17,
+    'Energie & Versorger': 0.09,
+    Gesundheit: 0.06,
+    Kommunikation: 0.04,
+    'Rohstoffe & Sonstige': 0.06,
+  },
+  topStocks: {
+    ASML: 0.085,
+    SAP: 0.072,
+    LVMH: 0.055,
+    Siemens: 0.048,
+    'Schneider Electric': 0.042,
+    TotalEnergies: 0.04,
+    Allianz: 0.038,
+    Sanofi: 0.034,
+    'Air Liquide': 0.031,
+    Airbus: 0.029,
+    'Banco Santander': 0.027,
+    "L'Oréal": 0.026,
+    'Deutsche Telekom': 0.026,
+    Iberdrola: 0.025,
+    'Münchener Rück': 0.022,
+  },
+};
+
+const IDX_EURO_STOXX: Omit<SecurityLookThroughProfile, 'source'> = {
+  label: 'EURO STOXX / MSCI EMU (Eurozone)',
+  assetClass: { 'Aktien (ETFs)': 1 },
+  regions: { Europa: 1.0 },
+  currencies: { EUR: 1.0 },
+  sectors: {
+    Finanzen: 0.21,
+    Industrie: 0.18,
+    'IT & Technologie': 0.14,
+    Konsum: 0.17,
+    'Energie & Versorger': 0.1,
+    Gesundheit: 0.07,
+    Kommunikation: 0.04,
+    'Rohstoffe & Sonstige': 0.09,
+  },
+  topStocks: {
+    ASML: 0.052,
+    SAP: 0.045,
+    LVMH: 0.032,
+    Siemens: 0.03,
+    'Schneider Electric': 0.025,
+    TotalEnergies: 0.024,
+    Allianz: 0.024,
+    Sanofi: 0.021,
+    'Air Liquide': 0.019,
+    Airbus: 0.018,
   },
 };
 
@@ -349,6 +413,8 @@ const IDX_WORLD_IT: Omit<SecurityLookThroughProfile, 'source'> = {
     Apple: 0.185,
     Microsoft: 0.175,
     Nvidia: 0.18,
+    Broadcom: 0.065,
+    ASML: 0.024,
     SAP: 0.015,
     IBM: 0.012,
   },
@@ -428,7 +494,28 @@ const ISIN_PROFILES: Record<string, Omit<SecurityLookThroughProfile, 'source'>> 
   IE00BK5BR626: IDX_WORLD_HIGH_DIV,
   // Regional & Tech / Sector ETFs
   LU1829221024: IDX_NASDAQ_100,
+  IE00B53SZB19: IDX_NASDAQ_100,
+  IE00B5BMR087: IDX_SP500,
   LU0908500753: IDX_EUROPE_600,
+  DE0002635307: IDX_EUROPE_600,
+  IE00B4K48X80: IDX_EUROPE_600,
+  IE00BK5BQX27: IDX_EUROPE_600,
+  IE00B945VV12: IDX_EUROPE_600,
+  // EURO STOXX 50 UCITS ETFs (ASML ~8.5 %)
+  IE00B53L3W79: IDX_EURO_STOXX_50,
+  IE0008471009: IDX_EURO_STOXX_50,
+  LU0908501215: IDX_EURO_STOXX_50,
+  FR0007054358: IDX_EURO_STOXX_50,
+  DE0005933956: IDX_EURO_STOXX_50,
+  LU0380865021: IDX_EURO_STOXX_50,
+  LU1681047236: IDX_EURO_STOXX_50,
+  LU0274211217: IDX_EURO_STOXX_50,
+  DE000ETFL029: IDX_EURO_STOXX_50,
+  DE000ETFL474: IDX_EURO_STOXX_50,
+  // Broad EURO STOXX / MSCI EMU UCITS ETFs (ASML ~5.2 %)
+  IE00B53QG562: IDX_EURO_STOXX,
+  LU0908501058: IDX_EURO_STOXX,
+  LU1681042609: IDX_EURO_STOXX,
   IE00BK5BR733: IDX_EM,
   IE00B3VVMM84: IDX_EM,
   IE00BKM4GZ66: IDX_EM,
@@ -483,6 +570,52 @@ function stockProfile(
   };
 }
 
+function matchIndexTemplateByName(upper: string): Omit<SecurityLookThroughProfile, 'source'> | null {
+  if (upper.includes('NASDAQ')) return IDX_NASDAQ_100;
+  if (upper.includes('S&P 500') || upper.includes('S&P500')) return IDX_SP500;
+  if (upper.includes('ALL-WORLD') || upper.includes('ACWI') || upper.includes('A.W.') || upper.includes('A.C.W.')) {
+    if (upper.includes('DIV') || upper.includes('H.D.Y.')) return IDX_WORLD_HIGH_DIV;
+    return IDX_ACWI;
+  }
+  if (upper.includes('EMERGING') || upper.includes('EMIMI') || upper.includes('EM IMI') || upper.includes('MSCI EM') || upper.includes('FTSE EM')) {
+    return IDX_EM;
+  }
+  // EURO STOXX 50 MUST be checked before generic EURO STOXX / STOXX Europe 600 (ASML is ~8.5% vs ~2.6%!)
+  if (
+    upper.includes('EURO STOXX 50') ||
+    upper.includes('EUROSTOXX 50') ||
+    upper.includes('EU.ST.50') ||
+    upper.includes('E.STOXX 50') ||
+    upper.includes('SX5E')
+  ) {
+    return IDX_EURO_STOXX_50;
+  }
+  if (
+    upper.includes('EURO STOXX') ||
+    upper.includes('EUROSTOXX') ||
+    upper.includes('MSCI EMU') ||
+    (/\bEMU\b/.test(upper) && !upper.includes('FTSE EM'))
+  ) {
+    return IDX_EURO_STOXX;
+  }
+  if (upper.includes('EUROPE') || upper.includes('STOXX') || upper.includes('DAX')) {
+    return IDX_EUROPE_600;
+  }
+  if (upper.includes('WORLD')) {
+    if (upper.includes('SMALL')) return IDX_WORLD_SMALL_CAP;
+    if (upper.includes('IT') || upper.includes('TECH')) return IDX_WORLD_IT;
+    if (upper.includes('HEALTH') || upper.includes('HCTR')) return IDX_WORLD_HEALTHCARE;
+    if (upper.includes('DIV')) return IDX_WORLD_HIGH_DIV;
+    return IDX_MSCI_WORLD;
+  }
+  if (upper.includes('REIT') || upper.includes('EPRA') || upper.includes('PROPERTY')) {
+    return IDX_GLOBAL_REIT;
+  }
+  if (upper.includes('CLEAN ENERGY')) return IDX_CLEAN_ENERGY;
+  if (upper.includes('SECURITY') || upper.includes('CYBER')) return IDX_DIGITAL_SECURITY;
+  return null;
+}
+
 export function classifySecurityLookThrough(
   holding: SecurityHolding,
   override?: LookThroughOverride,
@@ -513,10 +646,26 @@ export function classifySecurityLookThrough(
       const canonical = canonicalizeCompanyName(item.name, item.isin);
       topStocks[canonical] = (topStocks[canonical] ?? 0) + item.weight;
     }
-    const fallback = ISIN_PROFILES[isin];
+    const fallback =
+      ISIN_PROFILES[isin] ??
+      matchIndexTemplateByName(`${live.indexName || ''} ${live.name || ''} ${upper}`.toUpperCase()) ??
+      undefined;
     const hasValidCurrencies =
       Object.keys(live.currencies).length > 0 && (live.currencies['Sonstige'] ?? 0) < 0.95;
     const validHoldingCount = Object.keys(topStocks).length;
+
+    // extraETF only exposes Top 10 holdings: preserve non-Top-10 index constituents (e.g. ASML, SAP,
+    // Novo Nordisk in MSCI World / ACWI / Nasdaq-100) from our fallback template when their weight
+    // is <= the 10th live holding, without ever overriding any live Top-10 weight!
+    if (validHoldingCount > 0 && fallback?.topStocks) {
+      const liveWeights = Object.values(topStocks);
+      const minLiveWeight = liveWeights.length >= 8 ? Math.min(...liveWeights) : 0.015;
+      for (const [company, w] of Object.entries(fallback.topStocks)) {
+        if (topStocks[company] == null && w > 0 && w <= minLiveWeight * 1.15) {
+          topStocks[company] = w;
+        }
+      }
+    }
 
     const label = live.resolvedViaTwinIsin
       ? `Live via Index-Zwilling (${validHoldingCount} Top-Titel)`
@@ -604,30 +753,10 @@ export function classifySecurityLookThrough(
   }
 
   // 5. Index / ETF name pattern matching
-  if (upper.includes('NASDAQ')) return { source: 'index', ...IDX_NASDAQ_100 };
-  if (upper.includes('S&P 500') || upper.includes('S&P500')) return { source: 'index', ...IDX_SP500 };
-  if (upper.includes('ALL-WORLD') || upper.includes('ACWI') || upper.includes('A.W.') || upper.includes('A.C.W.')) {
-    if (upper.includes('DIV') || upper.includes('H.D.Y.')) return { source: 'index', ...IDX_WORLD_HIGH_DIV };
-    return { source: 'index', ...IDX_ACWI };
+  const matchedTemplate = matchIndexTemplateByName(upper);
+  if (matchedTemplate) {
+    return { source: 'index', ...matchedTemplate };
   }
-  if (upper.includes('EMERGING') || upper.includes('EMIMI') || upper.includes('EM IMI') || upper.includes('MSCI EM')) {
-    return { source: 'index', ...IDX_EM };
-  }
-  if (upper.includes('EUROPE') || upper.includes('STOXX') || upper.includes('DAX') || upper.includes('EMU')) {
-    return { source: 'index', ...IDX_EUROPE_600 };
-  }
-  if (upper.includes('WORLD')) {
-    if (upper.includes('SMALL')) return { source: 'index', ...IDX_WORLD_SMALL_CAP };
-    if (upper.includes('IT') || upper.includes('TECH')) return { source: 'index', ...IDX_WORLD_IT };
-    if (upper.includes('HEALTH') || upper.includes('HCTR')) return { source: 'index', ...IDX_WORLD_HEALTHCARE };
-    if (upper.includes('DIV')) return { source: 'index', ...IDX_WORLD_HIGH_DIV };
-    return { source: 'index', ...IDX_MSCI_WORLD };
-  }
-  if (upper.includes('REIT') || upper.includes('EPRA') || upper.includes('PROPERTY')) {
-    return { source: 'index', ...IDX_GLOBAL_REIT };
-  }
-  if (upper.includes('CLEAN ENERGY')) return { source: 'index', ...IDX_CLEAN_ENERGY };
-  if (upper.includes('SECURITY') || upper.includes('CYBER')) return { source: 'index', ...IDX_DIGITAL_SECURITY };
 
   // 6. Generic fallback via ISIN country prefix for single stocks
   const prefix = isin.slice(0, 2);

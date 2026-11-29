@@ -130,4 +130,82 @@ describe('Swap ETF physical twin resolution & Look-Through sanitization', () => 
     const usdSlice = report.currencies.find((c) => c.name === 'USD');
     expect(usdSlice && usdSlice.pct > 50).toBe(true);
   });
+
+  it('classifies EURO STOXX 50 with ~8.5% ASML and preserves non-Top-10 holdings like ASML in live World ETF cache', () => {
+    const euroStoxx50: SecurityHolding = {
+      security: {
+        uuid: 'h-es50',
+        name: 'iShares Core EURO STOXX 50 UCITS ETF',
+        currencyCode: 'EUR',
+        isin: 'IE00B53L3W79',
+        isRetired: false,
+        prices: [],
+      },
+      shares: 100,
+      currentPrice: 200,
+      currentPriceInBase: 200,
+      marketValue: 20000,
+      costBasis: 15000,
+      avgBuyPrice: 150,
+      unrealizedGain: 5000,
+      unrealizedGainPct: 33.3,
+      realizedGain: 0,
+      dividendsReceived: 0,
+      feesPaid: 0,
+      taxesPaid: 0,
+      xirrPct: 10,
+      xirrExDivPct: 10,
+      weightPct: 50,
+      dayChangePct: null,
+      dayChangeValue: null,
+    };
+
+    const msciWorld: SecurityHolding = {
+      ...euroStoxx50,
+      security: {
+        uuid: 'h-world',
+        name: 'iShares Core MSCI World UCITS ETF',
+        currencyCode: 'EUR',
+        isin: 'IE00B4L5Y983',
+        isRetired: false,
+        prices: [],
+      },
+      marketValue: 20000,
+    };
+
+    // Simulate liveCache for MSCI World containing ONLY Top 10 US mega-caps (no ASML in Top 10)
+    const liveCache: Record<string, LiveEtfData> = {
+      IE00B4L5Y983: {
+        isin: 'IE00B4L5Y983',
+        name: 'iShares Core MSCI World',
+        updatedAt: '2026-11-28',
+        fetchedAt: Date.now(),
+        terPct: 0.2,
+        assetClass: { 'Aktien (ETFs)': 1 },
+        regions: { 'USA / Nordamerika': 0.72, Europa: 0.16, Japan: 0.06, 'Pazifik / Sonstige': 0.06 },
+        currencies: { USD: 0.72, EUR: 0.1, JPY: 0.06, GBP: 0.04, CHF: 0.03, Sonstige: 0.05 },
+        sectors: { 'IT & Technologie': 0.26, Finanzen: 0.16 },
+        topHoldings: [
+          { isin: 'US67066G1040', name: 'NVIDIA CORP', weight: 0.055 },
+          { isin: 'US0378331005', name: 'APPLE INC', weight: 0.049 },
+          { isin: 'US5949181045', name: 'MICROSOFT CORP', weight: 0.045 },
+          { isin: 'US0231351067', name: 'AMAZON.COM INC', weight: 0.03 },
+          { isin: 'US02079K1079', name: 'ALPHABET INC', weight: 0.028 },
+          { isin: 'US30303M1027', name: 'META PLATFORMS', weight: 0.021 },
+          { isin: 'US11135F1012', name: 'BROADCOM INC', weight: 0.018 },
+          { isin: 'US88160R1014', name: 'TESLA INC', weight: 0.014 },
+          { isin: 'US5324571083', name: 'ELI LILLY', weight: 0.011 },
+          { isin: 'US46625H1005', name: 'JPMORGAN CHASE', weight: 0.01 },
+        ],
+      },
+    };
+
+    const report = computeLookThroughReport([euroStoxx50, msciWorld], [], {}, liveCache);
+    const asml = report.overlaps.find((o) => o.company === 'ASML');
+    expect(asml).toBeDefined();
+    // 8.5% of 20k (= 1700€) + 0.5% of 20k (= 100€) = 1800€ = 4.5% of 40k!
+    expect(asml!.indirectPct).toBeCloseTo(4.5, 1);
+    expect(asml!.sources.length).toBe(2);
+    expect(resolvePhysicalTwinIsin('EURO STOXX 50 NR EUR', '')).toBe('IE00B53L3W79');
+  });
 });

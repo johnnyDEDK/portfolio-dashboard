@@ -1,7 +1,9 @@
 import type { Security } from './types';
 import {
-  buildCleanCompanySearchTerm,
+  buildCompanySearchCandidates,
+  foldLatinText,
   getKnownPrimaryTicker,
+  getTradingViewExchangeTickers,
   mapExtraEtfToFundamentals,
   mapTradingViewRow,
   pickBestTradingViewDescriptionRow,
@@ -75,10 +77,50 @@ async function fetchViaProxyFallback(
   }
 }
 
+function hasUsableFundamentals(f: SecurityFundamentals | null): f is SecurityFundamentals {
+  if (!f) return false;
+  return (
+    f.marketCap != null ||
+    f.peTtm != null ||
+    f.psRatio != null ||
+    f.evToEbitda != null ||
+    f.targetPrice1Y != null ||
+    f.revenueGrowthYoYPct != null
+  );
+}
+
+/**
+ * Sanity check that a TradingView row returned from a regional ticker lookup (e.g. `TRADEGATE:DP4A`)
+ * actually matches the expected security name when both have distinctive words.
+ */
+function rowMatchesSecurityName(rowDesc: string, secName: string): boolean {
+  const descFold = foldLatinText(rowDesc).toLowerCase();
+  const secWords = foldLatinText(secName)
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .split(/\s+/)
+    .filter(
+      (w) =>
+        w.length >= 4 &&
+        !['inc', 'corp', 'holding', 'holdings', 'group', 'limited', 'class', 'shares', 'aktiengesellschaft'].includes(w)
+    );
+  if (secWords.length === 0) return true;
+  return secWords.some((w) => descFold.includes(w));
+}
+
 /**
  * Fetches complete institutional fundamentals & Wall Street analyst consensus for a batch of
  * watchlist securities — 100% directly from the browser (TradingView Scanner CORS + extraETF CORS),
  * with automatic fallback to `/api/fundamentals`!
+ *
+ * 4-Tier Resolution Pipeline:
+ *   1) Known primary tickers (`is_primary=true`, e.g. NVDA, AMZN, ASML, MAERSK_A) in 1 batch call
+ *   2) Exact exchange-mapped regional tickers (`symbols.tickers`, e.g. `TRADEGATE:DP4A`, `MUN:TWH`,
+ *      `XETR:5Q5`, `EURONEXT:ASML`, `OMXCOP:MAERSK_A`) in 1 batch call — resolves virtually EVERY
+ *      European/German broker ticker automatically with full 29-31 column fundamentals!
+ *   3) Smart multi-candidate company name search (hyphen-split + diacritic-folded, e.g.
+ *      `AP MOLLER-MAERSK A/S-A` -> `"MAERSK"` -> `OMXCOP:MAERSK_A`)
+ *   4) `/api/fundamentals` proxy fallback
  *
  * Privacy-preserving: sends ONLY public tickers, company names, or ISINs — never portfolio balances.
  */
@@ -96,8 +138,8 @@ export async function fetchWatchlistFundamentalsBatch(
   onProgress?.({ done: 0, total });
 
   const etfs: Security[] = [];
-  const stocksWithTicker: Array<{ sec: Security; ticker: string; key: string }> = [];
-  const stocksByName: Array<{ sec: Security; key: string }> = [];
+  const stocksWithPrimary: Array<{ sec: Security; ticker: string; key: string }> = [];
+  const stocksRemaining: Array<{ sec: Security; key: string }> = [];
 
   for (const sec of securities) {
     const key = getFundamentalsKey(sec);
@@ -109,15 +151,15 @@ export async function fetchWatchlistFundamentalsBatch(
 
     const knownTicker = getKnownPrimaryTicker(sec.isin, sec.tickerSymbol);
     if (knownTicker) {
-      stocksWithTicker.push({ sec, ticker: knownTicker, key });
+      stocksWithPrimary.push({ sec, ticker: knownTicker, key });
     } else {
-      stocksByName.push({ sec, key });
+      stocksRemaining.push({ sec, key });
     }
   }
 
-  // 1) Batch ALL known-ticker stocks in ONE single super-fast TradingView Scanner CORS call!
-  if (stocksWithTicker.length > 0) {
-    const uniqueTickers = Array.from(new Set(stocksWithTicker.map((x) => x.ticker)));
+  // Tier 1: Batch ALL known primary-ticker stocks in ONE single fast TradingView Scanner CORS call
+  if (stocksWithPrimary.length > 0) {
+    const uniqueTickers = Array.from(new Set(stocksWithPrimary.map((x) => x.ticker)));
     const rows = await postTradingViewDirect({
       filter: [
         { left: 'name', operation: 'in_range', right: uniqueTickers },
@@ -128,44 +170,102 @@ export async function fetchWatchlistFundamentalsBatch(
       range: [0, Math.max(40, uniqueTickers.length * 4)],
     });
 
-    for (const item of stocksWithTicker) {
+    for (const item of stocksWithPrimary) {
       const best = rows ? pickBestTradingViewRow(rows, item.ticker, item.sec.name) : null;
       const mapped = best ? mapTradingViewRow(item.key, best) : null;
-      if (mapped) {
+      if (hasUsableFundamentals(mapped)) {
         results[item.key] = mapped;
         done++;
         onProgress?.({ done, total });
       } else {
-        // Queue for name-based lookup if ticker didn't match (e.g. regional German ticker)
-        stocksByName.push({ sec: item.sec, key: item.key });
+        stocksRemaining.push({ sec: item.sec, key: item.key });
       }
     }
   }
 
-  // 2) Resolve remaining stocks by cleaned company name directly via TradingView Scanner CORS
-  //    (with automatic /api/fundamentals proxy fallback!)
+  // Tier 2: Direct exact exchange-mapped lookup (`TRADEGATE:DP4A`, `XETR:5Q5`, `MUN:TWH`, `OMXCOP:...`)
+  // in ONE single batch call — resolves German/European broker tickers with zero hardcoding!
+  const stocksByName: Array<{ sec: Security; key: string }> = [];
+  if (stocksRemaining.length > 0) {
+    const candidateMap = new Map<string, string[]>();
+    const allTvTickers = new Set<string>();
+    for (const item of stocksRemaining) {
+      const tvTickers = getTradingViewExchangeTickers(item.sec.tickerSymbol);
+      if (tvTickers.length > 0) {
+        candidateMap.set(item.key, tvTickers);
+        for (const t of tvTickers) allTvTickers.add(t);
+      }
+    }
+
+    const rowBySymbol = new Map<string, { s?: string; d?: unknown[] }>();
+    if (allTvTickers.size > 0) {
+      const rows = await postTradingViewDirect({
+        symbols: { tickers: Array.from(allTvTickers) },
+        columns: [...TV_SCANNER_COLUMNS],
+      });
+      if (rows) {
+        for (const r of rows) {
+          if (r.s) rowBySymbol.set(r.s.toUpperCase(), r);
+        }
+      }
+    }
+
+    for (const item of stocksRemaining) {
+      const candidates = candidateMap.get(item.key) ?? [];
+      let matched: SecurityFundamentals | null = null;
+      for (const sym of candidates) {
+        const row = rowBySymbol.get(sym.toUpperCase());
+        if (!row) continue;
+        const mapped = mapTradingViewRow(item.key, row);
+        if (hasUsableFundamentals(mapped) && rowMatchesSecurityName(mapped.description, item.sec.name)) {
+          matched = mapped;
+          break;
+        }
+      }
+
+      if (matched) {
+        results[item.key] = matched;
+        done++;
+        onProgress?.({ done, total });
+      } else {
+        stocksByName.push(item);
+      }
+    }
+  }
+
+  // Tier 3 + 4: Multi-candidate company name search directly via TradingView Scanner CORS
+  //             (e.g. "AP MOLLER-MAERSK A/S-A" -> ["MOLLER MAERSK", "MAERSK", "MOLLER"]),
+  //             with automatic `/api/fundamentals` proxy fallback.
   const batchSize = 3;
   for (let i = 0; i < stocksByName.length; i += batchSize) {
     const batch = stocksByName.slice(i, i + batchSize);
     await Promise.all(
       batch.map(async ({ sec, key }) => {
         try {
-          const searchTerm = buildCleanCompanySearchTerm(sec.name);
-          const rows = await postTradingViewDirect({
-            filter: [
-              { left: 'description', operation: 'match', right: searchTerm },
-              { left: 'is_primary', operation: 'equal', right: true },
-              { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
-            ],
-            sort: { sortBy: 'market_cap_basic', sortOrder: 'desc' },
-            columns: [...TV_SCANNER_COLUMNS],
-            range: [0, 12],
-          });
+          let mapped: SecurityFundamentals | null = null;
+          const searchCandidates = buildCompanySearchCandidates(sec.name);
 
-          const best = rows
-            ? pickBestTradingViewDescriptionRow(rows, sec.name, searchTerm)
-            : null;
-          let mapped = best ? mapTradingViewRow(key, best) : null;
+          for (const searchTerm of searchCandidates) {
+            const rows = await postTradingViewDirect({
+              filter: [
+                { left: 'description', operation: 'match', right: searchTerm },
+                { left: 'is_primary', operation: 'equal', right: true },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ],
+              sort: { sortBy: 'market_cap_basic', sortOrder: 'desc' },
+              columns: [...TV_SCANNER_COLUMNS],
+              range: [0, 12],
+            });
+
+            const best = rows
+              ? pickBestTradingViewDescriptionRow(rows, sec.name, searchTerm)
+              : null;
+            const candidate = best ? mapTradingViewRow(key, best) : null;
+            if (hasUsableFundamentals(candidate)) {
+              mapped = candidate;
+              break;
+            }
+          }
 
           if (!mapped) {
             mapped = await fetchViaProxyFallback(sec, key);
@@ -181,7 +281,7 @@ export async function fetchWatchlistFundamentalsBatch(
     );
   }
 
-  // 3) Resolve ETFs directly via extraETF CORS `*` (with /api/fundamentals fallback)
+  // ETFs: Direct extraETF CORS `*` (with `/api/fundamentals` fallback)
   for (let i = 0; i < etfs.length; i += batchSize) {
     const batch = etfs.slice(i, i + batchSize);
     await Promise.all(

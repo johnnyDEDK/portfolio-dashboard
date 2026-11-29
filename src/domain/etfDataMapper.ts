@@ -122,8 +122,21 @@ export function resolvePhysicalTwinIsin(
   if (haystack.includes('STOXX EUROPE 600') || haystack.includes('STOXX 600')) {
     return 'DE0002635307'; // iShares STOXX Europe 600 (physical)
   }
-  if (haystack.includes('EURO STOXX 50')) {
+  if (
+    haystack.includes('EURO STOXX 50') ||
+    haystack.includes('EUROSTOXX 50') ||
+    haystack.includes('EU.ST.50') ||
+    haystack.includes('E.STOXX 50') ||
+    haystack.includes('SX5E')
+  ) {
     return 'IE00B53L3W79'; // iShares Core EURO STOXX 50 (physical)
+  }
+  if (
+    haystack.includes('EURO STOXX') ||
+    haystack.includes('EUROSTOXX') ||
+    haystack.includes('MSCI EMU')
+  ) {
+    return 'IE00B53QG562'; // iShares Core MSCI EMU (physical)
   }
   if (haystack.includes('MSCI EUROPE')) {
     return 'IE00B4K48X80'; // iShares Core MSCI Europe (physical)
@@ -397,15 +410,27 @@ const CANONICAL_BY_ISIN: Record<string, string> = {
   DE0007164600: 'SAP',
   DE0008404005: 'Allianz',
   DE0008430026: 'Münchener Rück',
+  DE0007236101: 'Siemens',
+  DE0005557508: 'Deutsche Telekom',
   DE000A0D9PT0: 'MTU Aero Engines',
   DK0062498333: 'Novo Nordisk',
   US6701002056: 'Novo Nordisk',
+  DK0010244425: 'Maersk',
+  DK0010244508: 'Maersk',
   DK0060094928: 'Ørsted',
   CH0038863350: 'Nestlé',
   CH0012032048: 'Roche',
   CH0012005267: 'Novartis',
   GB0009895292: 'AstraZeneca',
   FR0000121014: 'LVMH',
+  FR0000121972: 'Schneider Electric',
+  FR0000120271: 'TotalEnergies',
+  FR0000120578: 'Sanofi',
+  FR0000120073: 'Air Liquide',
+  FR0000120321: "L'Oréal",
+  NL0000235190: 'Airbus',
+  ES0144580Y14: 'Iberdrola',
+  ES0113900J37: 'Banco Santander',
 };
 
 export function canonicalizeCompanyName(name: string, isin?: string): string {
@@ -446,6 +471,13 @@ export function canonicalizeCompanyName(name: string, isin?: string): string {
   if (upper.includes('ROCHE')) return 'Roche';
   if (upper.includes('NESTLE') || upper.includes('NESTLÉ')) return 'Nestlé';
   if (upper.includes('LVMH')) return 'LVMH';
+  if (upper.includes('SIEMENS') && !upper.includes('ENERGY') && !upper.includes('HEALTH')) return 'Siemens';
+  if (upper.includes('SCHNEIDER ELEC')) return 'Schneider Electric';
+  if (upper.includes('TOTALENERG')) return 'TotalEnergies';
+  if (upper.includes('SANOFI')) return 'Sanofi';
+  if (upper.includes('AIR LIQUIDE')) return 'Air Liquide';
+  if (upper.includes('AIRBUS')) return 'Airbus';
+  if (upper.includes('MAERSK') || upper.includes('MÆRSK')) return 'Maersk';
   if (upper.includes('VISA')) return 'Visa';
   if (upper.includes('MASTERCARD')) return 'Mastercard';
   return name.trim();

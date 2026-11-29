@@ -6,7 +6,9 @@ import { buildPortfolioSnapshot } from '../engine';
 import { evaluateWatchlist, getFundamentalsKey } from '../watchlistAdvisor';
 import {
   buildCleanCompanySearchTerm,
+  buildCompanySearchCandidates,
   getKnownPrimaryTicker,
+  getTradingViewExchangeTickers,
   mapTradingViewRow,
   pickBestTradingViewDescriptionRow,
   pickPrimaryYahooQuote,
@@ -35,6 +37,22 @@ describe('Watchlist Investment Research Advisor', () => {
       'Sea Limited'
     );
     expect(best?.s).toBe('NYSE:SE');
+
+    // European / German broker tickers (e.g. Maersk DP4A.TG) resolve directly via exchange mapping AND multi-candidate search
+    expect(getTradingViewExchangeTickers('DP4A.TG')).toContain('TRADEGATE:DP4A');
+    expect(getTradingViewExchangeTickers('TWH.MU')).toContain('MUN:TWH');
+    expect(getTradingViewExchangeTickers('MAERSK-A.CO')).toContain('OMXCOP:MAERSK_A');
+    const maerskCandidates = buildCompanySearchCandidates('AP MOLLER-MAERSK A/S-A');
+    expect(maerskCandidates.some((c) => c.toUpperCase() === 'MAERSK')).toBe(true);
+
+    const bestMaersk = pickBestTradingViewDescriptionRow(
+      [
+        { s: 'OMXCOP:MAERSK_A', d: ['MAERSK_A', 'A.P. Møller - Mærsk A/S Class A', 'OMXCOP', 'DKK', '', '', 18000, 40e9] },
+      ],
+      'AP MOLLER-MAERSK A/S-A',
+      'MAERSK'
+    );
+    expect(bestMaersk?.s).toBe('OMXCOP:MAERSK_A');
   });
 
   it('resolves primary Yahoo quote symbol from ISIN search results', () => {
@@ -213,9 +231,16 @@ describe('Watchlist Investment Research Advisor', () => {
       const nvda = evals.find((e) => e.security.isin === 'US67066G1040')!;
       const bayer = evals.find((e) => e.security.isin === 'DE000BAY0017')!;
       const amzn = evals.find((e) => e.security.isin === 'US0231351067')!;
+      const asml = evals.find((e) => e.security.isin === 'NL0010273215')!;
       expect(nvda.compositeScore).toBeGreaterThan(bayer.compositeScore + 15);
       expect(nvda.recommendation === 'STRONG_BUY' || nvda.recommendation === 'BUY').toBe(true);
       expect(nvda.ruleOf40).toBeCloseTo(134.4, 0);
+      // Guard: stocks without loaded fundamentals must NEVER falsely get STRONG_BUY or BUY
+      expect(amzn.hasFundamentals).toBe(false);
+      expect(amzn.recommendation === 'STRONG_BUY' || amzn.recommendation === 'BUY').toBe(false);
+      // ASML indirect ETF exposure and source ETFs are tracked cleanly
+      expect(asml.portfolioFit.alreadyOwnedIndirectEtfPct).toBeGreaterThan(0.15);
+      expect(asml.portfolioFit.indirectSources.length).toBeGreaterThan(0);
       // Audited fix: Amazon weekly correlation to tech-heavy portfolio must be realistic (> 0.35, not bogus 0.06!)
       expect(amzn.portfolioFit.portfolioCorrelation).not.toBeNull();
       expect(amzn.portfolioFit.portfolioCorrelation!).toBeGreaterThan(0.35);

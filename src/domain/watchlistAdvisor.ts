@@ -63,7 +63,9 @@ export interface WatchlistPortfolioFit {
   alreadyOwnedDirectPct: number;
   alreadyOwnedIndirectEtfPct: number;
   totalExistingExposurePct: number;
-  portfolioCorrelation: number | null; // -1..+1 daily return correlation with user's portfolio
+  totalExistingExposureEur: number;
+  indirectSources: string[]; // ETF names holding this stock indirectly
+  portfolioCorrelation: number | null; // -1..+1 weekly log-return correlation with user's portfolio
   recommendedWeightPct: number; // volatility-adjusted target weight
   recommendedAmountEur: number;
   tranchesNote: string;
@@ -1026,10 +1028,12 @@ export function evaluateWatchlist(
     const canonical = canonicalizeCompanyName(sec.name, sec.isin).toUpperCase();
     const ltMatch = overlapByCanonical.get(canonical);
     // Use totalPortfolioValue as consistent denominator for BOTH direct and indirect exposure %
-    const alreadyOwnedIndirectEtfPct = ltMatch
-      ? (ltMatch.indirectValue / totalPortfolioValue) * 100
-      : 0;
+    const directEur = directHolding ? directHolding.marketValue : 0;
+    const indirectEur = ltMatch ? ltMatch.indirectValue : 0;
+    const totalExistingExposureEur = directEur + indirectEur;
+    const alreadyOwnedIndirectEtfPct = (indirectEur / totalPortfolioValue) * 100;
     const totalExistingExposurePct = alreadyOwnedDirectPct + alreadyOwnedIndirectEtfPct;
+    const indirectSources = ltMatch ? ltMatch.sources : [];
 
     const portfolioCorrelation = computePortfolioCorrelation(sec, portfolioDailyIndex);
 
@@ -1063,6 +1067,8 @@ export function evaluateWatchlist(
       alreadyOwnedDirectPct,
       alreadyOwnedIndirectEtfPct,
       totalExistingExposurePct,
+      totalExistingExposureEur,
+      indirectSources,
       portfolioCorrelation,
       recommendedWeightPct,
       recommendedAmountEur,
@@ -1090,7 +1096,10 @@ export function evaluateWatchlist(
       { id: 'riskFit', label: 'Risiko & Depot-Fit', score: pRisk.score, weight: 0.10, summary: pRisk.summary },
     ];
 
-    // Weighted composite score across all available pillars
+    // Weighted composite score across all available pillars.
+    // Guard: if fundamentals are missing for a single stock (70% of model weight absent!),
+    // shrink gently toward neutral (50) and cap verdict at HOLD so a purely technical spike
+    // never triggers a false "Starker Kauf" claiming strong valuation/quality!
     let weightedSum = 0;
     let weightSum = 0;
     for (const p of pillars) {
@@ -1099,8 +1108,19 @@ export function evaluateWatchlist(
         weightSum += p.weight;
       }
     }
-    const compositeScore = weightSum > 0 ? Math.round(weightedSum / weightSum) : 50;
-    const { tier, label } = mapScoreToRecommendation(compositeScore);
+    const missingFundamentalsOnStock = !fund && !isEtf;
+    let compositeScore = weightSum > 0 ? Math.round(weightedSum / weightSum) : 50;
+    if (missingFundamentalsOnStock && weightSum < 0.5) {
+      const neutralPriorWeight = (1 - weightSum) * 0.5;
+      compositeScore = Math.round(
+        (weightedSum + 50 * neutralPriorWeight) / (weightSum + neutralPriorWeight)
+      );
+    }
+    let { tier, label } = mapScoreToRecommendation(compositeScore);
+    if (missingFundamentalsOnStock && (tier === 'STRONG_BUY' || tier === 'BUY')) {
+      tier = 'HOLD';
+      label = 'Nur Technik';
+    }
 
     // Build data-backed Bull Case, Bear Case & Actionable Entry Strategy
     const bullPoints: string[] = [];
@@ -1249,6 +1269,12 @@ export function evaluateWatchlist(
       );
     }
 
+    if (missingFundamentalsOnStock) {
+      bearPoints.unshift(
+        'Keine Fundamentaldaten geladen (Bewertung, Bilanz & Analystenziele fehlen) — kein vollwertiges Kaufurteil möglich.'
+      );
+    }
+
     if (bullPoints.length === 0) {
       bullPoints.push('Beobachtungsposition mit potenzieller Turnaround- oder Bewertungs-Optionalität.');
     }
@@ -1258,7 +1284,11 @@ export function evaluateWatchlist(
 
     // Concrete Entry Strategy
     let entryStrategy = '';
-    if (tier === 'STRONG_BUY' || tier === 'BUY') {
+    if (missingFundamentalsOnStock) {
+      entryStrategy = `Technik-Profil berechnet, aber Fundamentaldaten (KGV, Qualität, Analysten) fehlen noch. Erst Fundamentaldaten laden oder manuell prüfen, bevor eine Kaufentscheidung getroffen wird. Zielgröße laut Volatilität: ~${recommendedWeightPct.toFixed(
+        1
+      )} %.`;
+    } else if (tier === 'STRONG_BUY' || tier === 'BUY') {
       const limitHint =
         technicals.rsi14 != null && technicals.rsi14 > 65 && technicals.sma20
           ? `Nicht dem Spike hinterherlaufen — erste Tranche limitiert nahe SMA 20 (${technicals.sma20.toFixed(
@@ -1282,16 +1312,17 @@ export function evaluateWatchlist(
     }
 
     // Concise 1-sentence Executive CIO Verdict
-    const executiveSummary =
-      tier === 'STRONG_BUY'
-        ? `Top-Kandidat (${compositeScore}/100): Starke Kombination aus Qualität, Bewertung und Trend spricht für einen gestaffelten Aufbau.`
-        : tier === 'BUY'
-        ? `Kaufkandidat (${compositeScore}/100): Überzeugendes Chance-Risiko-Profil — ideal über 2–3 Tranchen aufbauen.`
-        : tier === 'HOLD'
-        ? `Neutral / Beobachten (${compositeScore}/100): Stärken und Risiken halten sich die Waage — auf klaren Trigger warten.`
-        : tier === 'CAUTION'
-        ? `Zurückhaltung (${compositeScore}/100): Aktuell unattraktives Chance-Risiko-Verhältnis (Bewertung, Qualität oder Trend belasten).`
-        : `Meiden (${compositeScore}/100): Deutliche fundamentale oder technische Warnsignale — Kapital besser in stärkere Alternativen allokieren.`;
+    const executiveSummary = missingFundamentalsOnStock
+      ? `Nur Technik & Depot-Fit (${compositeScore}/100): Fundamentaldaten & Analystenkonsens fehlen — bitte „Fundamentaldaten aktualisieren“ klicken für eine vollständige Kaufbewertung.`
+      : tier === 'STRONG_BUY'
+      ? `Top-Kandidat (${compositeScore}/100): Starke Kombination aus Qualität, Bewertung und Trend spricht für einen gestaffelten Aufbau.`
+      : tier === 'BUY'
+      ? `Kaufkandidat (${compositeScore}/100): Überzeugendes Chance-Risiko-Profil — ideal über 2–3 Tranchen aufbauen.`
+      : tier === 'HOLD'
+      ? `Neutral / Beobachten (${compositeScore}/100): Stärken und Risiken halten sich die Waage — auf klaren Trigger warten.`
+      : tier === 'CAUTION'
+      ? `Zurückhaltung (${compositeScore}/100): Aktuell unattraktives Chance-Risiko-Verhältnis (Bewertung, Qualität oder Trend belasten).`
+      : `Meiden (${compositeScore}/100): Deutliche fundamentale oder technische Warnsignale — Kapital besser in stärkere Alternativen allokieren.`;
 
     evaluations.push({
       security: sec,

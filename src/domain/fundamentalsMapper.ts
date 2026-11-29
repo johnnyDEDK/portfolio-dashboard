@@ -254,7 +254,15 @@ const PRIMARY_TICKER_BY_ISIN: Record<string, string> = {
   DE000A0D9PT0: 'MTX',
   DK0062498333: 'NOVO_B',
   US6701002056: 'NVO',
+  DK0010244425: 'MAERSK_A',
+  DK0010244508: 'MAERSK_B',
   FR0000121014: 'MC',
+  FR0000120073: 'AI',
+  FR0000120321: 'OR',
+  FR0000120271: 'TTE',
+  NL0000235190: 'AIR',
+  DE0005557508: 'DTE',
+  DE0007100000: 'MBG',
   CH0038863350: 'NESN',
   US64110L1061: 'NFLX',
   US00724F1012: 'ADBE',
@@ -280,6 +288,55 @@ const PRIMARY_TICKER_BY_ISIN: Record<string, string> = {
   US91324P1021: 'UNH',
 };
 
+/**
+ * Maps Yahoo / Portfolio Performance exchange suffixes (e.g. `.TG`, `.DE`, `.MU`, `.CO`, `.AS`)
+ * directly to TradingView `EXCHANGE:SYMBOL` tickers for exact 1-shot lookup in `symbols.tickers`.
+ * TradingView populates full fundamentals & EUR-converted analyst targets on German listings
+ * (e.g. `TRADEGATE:DP4A`, `XETR:5Q5`, `MUN:TWH`, `XETR:ASME`).
+ */
+const SUFFIX_TO_TV_EXCHANGES: Record<string, string[]> = {
+  TG: ['TRADEGATE', 'XETR', 'FWB', 'GETTEX'],
+  DE: ['XETR', 'TRADEGATE', 'FWB', 'GETTEX'],
+  F: ['FWB', 'XETR', 'TRADEGATE'],
+  MU: ['MUN', 'GETTEX', 'XETR', 'TRADEGATE'],
+  BE: ['BER', 'TRADEGATE', 'XETR', 'FWB'],
+  SG: ['SWB', 'XETR', 'TRADEGATE'],
+  DU: ['DUS', 'XETR', 'TRADEGATE'],
+  HA: ['HAN', 'XETR', 'TRADEGATE'],
+  HM: ['HAM', 'XETR', 'TRADEGATE'],
+  AS: ['EURONEXT'],
+  PA: ['EURONEXT'],
+  BR: ['EURONEXT'],
+  CO: ['OMXCOP'],
+  ST: ['OMXSTO'],
+  HE: ['OMXHEX'],
+  OL: ['OSL'],
+  L: ['LSE'],
+  SW: ['SIX'],
+  VX: ['SIX'],
+  MI: ['MIL'],
+  MC: ['BME'],
+  VI: ['VIE'],
+  TO: ['TSX'],
+  HK: ['HKEX'],
+  T: ['TSE'],
+  AX: ['ASX'],
+};
+
+export function getTradingViewExchangeTickers(ticker?: string): string[] {
+  const clean = ticker?.trim().toUpperCase() || '';
+  const dotIdx = clean.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === clean.length - 1) return [];
+  const base = clean.slice(0, dotIdx);
+  const suffix = clean.slice(dotIdx + 1);
+  if (!/^[A-Z0-9_-]{1,12}$/.test(base)) return [];
+  const exchanges = SUFFIX_TO_TV_EXCHANGES[suffix];
+  if (!exchanges) return [];
+  // Nordic / share-class tickers on TradingView use underscores (e.g. MAERSK-A.CO -> OMXCOP:MAERSK_A)
+  const tvSymbol = suffix === 'CO' || suffix === 'ST' || suffix === 'HE' ? base.replace(/-/g, '_') : base;
+  return exchanges.map((ex) => `${ex}:${tvSymbol}`);
+}
+
 export function getKnownPrimaryTicker(isin?: string, ticker?: string): string | null {
   const cleanIsin = isin?.trim().toUpperCase();
   if (cleanIsin && PRIMARY_TICKER_BY_ISIN[cleanIsin]) {
@@ -298,32 +355,134 @@ export function getKnownPrimaryTicker(isin?: string, ticker?: string): string | 
 }
 
 /**
- * Cleans German broker security names (e.g. "SNOWFLAKE INC. A DL-,0001", "SEA LTD CL.A(ADR)/1",
- * "ASML HOLDING EO -,09", "TWILIO INC.") into clean TradingView description search terms.
+ * Fold diacritics and Nordic/German ligatures so "A.P. Møller - Mærsk", "Ørsted",
+ * "Münchener Rück", "L'Oréal", and "Nestlé" match ASCII broker names cleanly.
  */
-export function buildCleanCompanySearchTerm(name: string): string {
-  const cleaned = name
+export function foldLatinText(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[øØ]/g, 'o')
+    .replace(/[æÆ]/g, 'ae')
+    .replace(/[ß]/g, 'ss')
+    .replace(/[łŁ]/g, 'l');
+}
+
+const NOISE_NAME_WORDS = new Set([
+  'inc',
+  'corp',
+  'corporation',
+  'holding',
+  'holdings',
+  'group',
+  'ag',
+  'se',
+  'nv',
+  'sa',
+  'plc',
+  'co',
+  'kgaa',
+  'as',
+  'a',
+  'b',
+  'c',
+  's',
+  'cl',
+  'class',
+  'adr',
+  'gdr',
+  'reg',
+  'shs',
+  'shares',
+  'nam',
+  'inh',
+  'vz',
+  'st',
+  'on',
+  'the',
+  'and',
+  'ap',
+  'dl',
+  'eo',
+  'sf',
+  'nk',
+  'ucits',
+  'etf',
+  'acc',
+  'dist',
+  'deo',
+  'aeo',
+]);
+
+/**
+ * Generates up to 3 clean search candidates for TradingView description lookup from German broker
+ * security names (e.g. "AP MOLLER-MAERSK A/S-A" -> ["MOLLER MAERSK", "MAERSK", "MOLLER"],
+ * "SEA LTD CL.A(ADR)/1" -> ["SEA LIMITED", "SEA"], "SNOWFLAKE INC. A DL-,0001" -> ["SNOWFLAKE"]).
+ */
+export function buildCompanySearchCandidates(name: string): string[] {
+  const cleaned = foldLatinText(name)
     .replace(/\([^)]*\)/g, ' ')
-    .replace(/\b(DL|EO|SF|NK|O\.?N\.?|CL\.?[A-Z]|ADR|UCITS|ETF|ACC|DIST|DEO|AEO)[-,.\d/]*\b/gi, ' ')
+    .replace(/\bA\/S(?:-[A-Z])?\b/gi, ' ')
+    .replace(/\bO\.?N\.?\b/gi, ' ')
+    .replace(/\b(DL|EO|SF|NK|CL\.?[A-Z]|ADR|UCITS|ETF|ACC|DIST|DEO|AEO)[-,.\d/]*\b/gi, ' ')
     .replace(/\bLTD\.?\b/gi, 'Limited')
-    .replace(/\b(INC|CORP|CORPORATION|HOLDING|HOLDINGS|GROUP|AG|SE|NV|SA|PLC|CO)\b\.?/gi, ' ')
-    .replace(/[,/]/g, ' ')
+    .replace(/[-,/._&+]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Take first 1–2 meaningful tokens (keep "Limited" if first word is short like "Sea")
-  const tokens = cleaned.split(' ').filter((w) => w.length >= 2);
-  if (tokens.length === 0) return name.trim().slice(0, 20);
+  const rawTokens = cleaned.split(' ').filter((w) => w.length >= 2);
+  const meaningful = rawTokens.filter(
+    (w) => !NOISE_NAME_WORDS.has(w.toLowerCase()) && !/^\d+$/.test(w)
+  );
+  const tokens = meaningful.length > 0 ? meaningful : rawTokens;
+  if (tokens.length === 0) return [name.trim().slice(0, 20)];
+
+  const candidates: string[] = [];
+  const push = (t: string) => {
+    const trimmed = t.trim();
+    if (trimmed.length >= 2 && !candidates.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      candidates.push(trimmed);
+    }
+  };
+
   if (tokens[0].length <= 4 && tokens.length >= 2) {
-    return `${tokens[0]} ${tokens[1]}`;
+    push(`${tokens[0]} ${tokens[1]}`);
+  } else if (tokens.length >= 2 && tokens[1].toLowerCase() === 'limited') {
+    push(`${tokens[0]} ${tokens[1]}`);
+  } else {
+    push(tokens[0]);
   }
-  return tokens[0];
+
+  // Add the longest distinctive tokens (crucial for hyphenated/multi-word names like
+  // "AP MOLLER-MAERSK" -> tries both "MOLLER" and "MAERSK"!)
+  const byLength = [...tokens]
+    .filter((t) => t.toLowerCase() !== 'limited' && t.length >= 4)
+    .sort((a, b) => b.length - a.length);
+  for (const tok of byLength) {
+    push(tok);
+  }
+
+  // Also add combined first 2 tokens if not yet present
+  if (tokens.length >= 2) {
+    push(`${tokens[0]} ${tokens[1]}`);
+  }
+
+  return candidates.slice(0, 3);
+}
+
+/**
+ * Cleans German broker security names (e.g. "SNOWFLAKE INC. A DL-,0001", "SEA LTD CL.A(ADR)/1",
+ * "ASML HOLDING EO -,09", "TWILIO INC.") into a clean primary TradingView description search term.
+ */
+export function buildCleanCompanySearchTerm(name: string): string {
+  return buildCompanySearchCandidates(name)[0] ?? name.trim().slice(0, 20);
 }
 
 /**
  * Picks the best primary row from a TradingView Scanner description-match result
  * by strongly prioritizing exact word/prefix matches over accidental substring hits
- * (e.g. "Sea Limited" beats "Lam Research" and "Seagate").
+ * (e.g. "Sea Limited" beats "Lam Research" and "Seagate") and folding diacritics
+ * (so "A.P. Møller - Mærsk" matches "MAERSK" / "MOLLER").
  */
 export function pickBestTradingViewDescriptionRow(
   rows: Array<{ s?: string; d?: unknown[] }>,
@@ -332,20 +491,20 @@ export function pickBestTradingViewDescriptionRow(
 ): { s?: string; d?: unknown[] } | null {
   if (!Array.isArray(rows) || rows.length === 0) return null;
 
-  const termLower = searchTerm.toLowerCase().trim();
+  const termLower = foldLatinText(searchTerm).toLowerCase().trim();
   const firstWord = termLower.split(/\s+/)[0] || termLower;
   const wordRegex = new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-  const origWords = originalName
+  const origWords = foldLatinText(originalName)
     .toLowerCase()
     .replace(/[^a-z0-9 ]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !['inc', 'corp', 'ltd', 'adr', 'class', 'holding'].includes(w));
+    .filter((w) => w.length >= 3 && !NOISE_NAME_WORDS.has(w));
 
   const scored = rows
     .filter((r) => Array.isArray(r.d) && r.d.length >= 8)
     .map((r) => {
       const d = r.d!;
-      const desc = String(d[1] || '');
+      const desc = foldLatinText(String(d[1] || ''));
       const descLower = desc.toLowerCase();
       const ex = String(d[2] || '').toUpperCase();
       const mcap = numOrNull(d[7]) ?? 0;
@@ -355,16 +514,16 @@ export function pickBestTradingViewDescriptionRow(
       else if (descLower.startsWith(firstWord + ' ') || descLower.startsWith(firstWord + ',') || descLower.startsWith(firstWord + '.')) {
         score += 75;
       } else if (wordRegex.test(desc)) {
-        score += 45;
+        score += 55;
       } else {
         // Pure substring hit (e.g. "Research" matching "sea") -> heavy penalty
         score -= 60;
       }
 
       for (const w of origWords) {
-        if (descLower.includes(w)) score += 10;
+        if (descLower.includes(w)) score += 12;
       }
-      if (['NASDAQ', 'NYSE', 'EURONEXT', 'XETR', 'SWB', 'LSE', 'SIX', 'OMX'].includes(ex)) {
+      if (['NASDAQ', 'NYSE', 'EURONEXT', 'XETR', 'SWB', 'LSE', 'SIX', 'OMX', 'OMXCOP', 'OMXSTO', 'OSL', 'MIL', 'BME', 'TSE', 'TSX'].includes(ex)) {
         score += 20;
       }
       if (d[27] != null) score += 12; // has analyst price target
