@@ -54,7 +54,7 @@ type NavTab = 'overview' | 'holdings' | 'watchlist' | 'benchmark' | 'analytics' 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: typeof TrendingUp; mobileBottom?: boolean }> = [
   { id: 'overview', label: 'Übersicht', shortLabel: 'Start', icon: TrendingUp, mobileBottom: true },
   { id: 'holdings', label: 'Holdings', shortLabel: 'Depot', icon: Briefcase, mobileBottom: true },
-  { id: 'watchlist', label: 'Watchlist', shortLabel: 'Watch', icon: Binoculars, mobileBottom: true },
+  { id: 'watchlist', label: 'Research', shortLabel: 'Research', icon: Binoculars, mobileBottom: true },
   { id: 'benchmark', label: 'ETF-Vergleich', shortLabel: 'Vergl.', icon: GitCompareArrows, mobileBottom: true },
   { id: 'analytics', label: 'Analyse', shortLabel: 'Analyse', icon: BarChart3, mobileBottom: true },
   { id: 'allocation', label: 'Allokation', shortLabel: 'Allok.', icon: PieChart, mobileBottom: true },
@@ -66,6 +66,7 @@ const LIVE_QUOTES_KEY = 'live_quotes_overlay_v1';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [researchFocusUuid, setResearchFocusUuid] = useState<string | null>(null);
   const [range, setRange] = useState<TimeRangeKey>('1Y');
   const [privacyMode, setPrivacyMode] = useState(false);
 
@@ -513,10 +514,22 @@ export function App() {
                 />
               )}
               {activeTab === 'holdings' && (
-                <HoldingsDashboard snapshot={snapshot} privacyMode={privacyMode} />
+                <HoldingsDashboard
+                  snapshot={snapshot}
+                  privacyMode={privacyMode}
+                  onOpenResearch={(securityUuid) => {
+                    setResearchFocusUuid(securityUuid);
+                    setActiveTab('watchlist');
+                  }}
+                />
               )}
               {activeTab === 'watchlist' && (
-                <WatchlistDashboard snapshot={snapshot} privacyMode={privacyMode} />
+                <WatchlistDashboard
+                  snapshot={snapshot}
+                  privacyMode={privacyMode}
+                  initialFocusUuid={researchFocusUuid}
+                  onFocusHandled={() => setResearchFocusUuid(null)}
+                />
               )}
               {activeTab === 'benchmark' && (
                 <BenchmarkDashboard

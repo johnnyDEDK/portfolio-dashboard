@@ -1,5 +1,12 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Search, Landmark, LineChart as LineChartIcon } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Search,
+  Landmark,
+  LineChart as LineChartIcon,
+  Sparkles,
+} from 'lucide-react';
 import type { PortfolioSnapshot, SecurityHolding } from '../domain/types';
 import { formatCurrency, formatPercent, formatShares } from '../components/Formatters';
 import { InfoTip } from '../components/InfoTip';
@@ -10,9 +17,14 @@ type SortKey = 'marketValue' | 'xirrPct' | 'xirrExDivPct' | 'unrealizedGainPct' 
 interface HoldingsDashboardProps {
   snapshot: PortfolioSnapshot;
   privacyMode: boolean;
+  onOpenResearch?: (securityUuid: string) => void;
 }
 
-export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardProps) {
+export function HoldingsDashboard({
+  snapshot,
+  privacyMode,
+  onOpenResearch,
+}: HoldingsDashboardProps) {
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('marketValue');
   const [showClosed, setShowClosed] = useState(false);
@@ -153,6 +165,7 @@ export function HoldingsDashboard({ snapshot, privacyMode }: HoldingsDashboardPr
                 setExpandedId((prev) => (prev === h.security.uuid ? null : h.security.uuid))
               }
               onOpenDetail={() => setDetailHolding(h)}
+              onOpenResearch={!showClosed && onOpenResearch ? () => onOpenResearch(h.security.uuid) : undefined}
             />
           ))
         )}
@@ -275,6 +288,7 @@ function HoldingRow({
   expanded,
   onToggle,
   onOpenDetail,
+  onOpenResearch,
 }: {
   holding: SecurityHolding;
   ccy: string;
@@ -284,6 +298,7 @@ function HoldingRow({
   expanded: boolean;
   onToggle: () => void;
   onOpenDetail: () => void;
+  onOpenResearch?: () => void;
 }) {
   const gain = isClosed ? h.realizedGain : h.unrealizedGain;
   const gainPos = gain >= 0;
@@ -496,7 +511,7 @@ function HoldingRow({
               <strong>{h.security.mergedAliases.join(', ')}</strong>
             </div>
           )}
-          <div className="col-span-2 sm:col-span-4 pt-1">
+          <div className="col-span-2 sm:col-span-4 pt-1 flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onOpenDetail}
@@ -505,6 +520,16 @@ function HoldingRow({
               <LineChartIcon className="w-3.5 h-3.5" />
               Kurschart, Kauf-/Verkaufspunkte &amp; Buchungen öffnen
             </button>
+            {onOpenResearch && (
+              <button
+                type="button"
+                onClick={onOpenResearch}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-semibold transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Investment-Research &amp; Steuer-Check
+              </button>
+            )}
           </div>
         </div>
       )}

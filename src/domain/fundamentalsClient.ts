@@ -141,8 +141,24 @@ export async function fetchWatchlistFundamentalsBatch(
   const stocksWithPrimary: Array<{ sec: Security; ticker: string; key: string }> = [];
   const stocksRemaining: Array<{ sec: Security; key: string }> = [];
 
+  let skippedCrypto = 0;
   for (const sec of securities) {
     const key = getFundamentalsKey(sec);
+    const upperName = sec.name.toUpperCase();
+    // Crypto coins have no equity fundamentals / P/E / Wall Street EPS targets
+    if (
+      upperName.includes('BITCOIN') ||
+      upperName.includes('ETHEREUM') ||
+      upperName.includes('SOLANA') ||
+      upperName.includes('CRYPTO') ||
+      /\b(BTC|ETH|SOL|XRP|ADA)\b/.test(upperName)
+    ) {
+      skippedCrypto++;
+      done++;
+      onProgress?.({ done, total });
+      continue;
+    }
+
     const isLikelyEtf = /\b(ETF|UCITS|MSCI|FTSE|STOXX|S&P 500|NASDAQ-100|CORE)\b/i.test(sec.name);
     if (isLikelyEtf && sec.isin && /^[A-Z]{2}[A-Z0-9]{10}$/i.test(sec.isin)) {
       etfs.push(sec);
@@ -304,9 +320,10 @@ export async function fetchWatchlistFundamentalsBatch(
   }
 
   const okCount = Object.keys(results).length;
+  const eligibleTotal = Math.max(0, total - skippedCrypto);
   return {
     results,
     okCount,
-    failCount: Math.max(0, total - okCount),
+    failCount: Math.max(0, eligibleTotal - okCount),
   };
 }

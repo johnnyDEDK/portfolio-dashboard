@@ -12,12 +12,16 @@ import {
   AlertTriangle,
   Award,
   Binoculars,
+  Briefcase,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Loader2,
+  Receipt,
   RefreshCw,
+  Scale,
+  Search,
   ShieldAlert,
   Sparkles,
   Target,
@@ -34,6 +38,11 @@ import {
   type RecommendationTier,
   type WatchlistEvaluation,
 } from '../domain/watchlistAdvisor';
+import {
+  evaluatePortfolioHoldings,
+  type HoldingAction,
+  type HoldingResearchEvaluation,
+} from '../domain/portfolioAdvisor';
 import {
   scoreBeta,
   scoreBollingerPctB,
@@ -77,13 +86,59 @@ import { loadPref, savePref } from '../storage/db';
 const FUNDAMENTALS_CACHE_KEY = 'watchlist_fundamentals_v1';
 const LIVE_ETF_CACHE_KEY = 'live_etf_cache_v1';
 
-type FilterMode = 'all' | 'buy' | 'hold' | 'caution';
-type SortMode = 'score' | 'upside' | 'pe' | 'momentum' | 'rsi';
+export type ResearchMode = 'portfolio' | 'watchlist';
+type WatchlistFilterMode = 'all' | 'buy' | 'hold' | 'caution';
+type WatchlistSortMode = 'score' | 'upside' | 'pe' | 'momentum' | 'rsi';
+type PortfolioFilterMode =
+  | 'all'
+  | 'sell'
+  | 'trim'
+  | 'taxLock'
+  | 'add'
+  | 'stocks'
+  | 'etfs';
+type PortfolioSortMode =
+  | 'weight'
+  | 'scoreAsc'
+  | 'scoreDesc'
+  | 'upside'
+  | 'taxHurdle'
+  | 'pe'
+  | 'rsi';
 
 interface WatchlistDashboardProps {
   snapshot: PortfolioSnapshot;
   privacyMode: boolean;
+  initialMode?: ResearchMode;
+  initialFocusUuid?: string | null;
+  onFocusHandled?: () => void;
 }
+
+const HOLDING_ACTION_STYLES: Record<
+  HoldingAction,
+  { badge: string; ring: string }
+> = {
+  SELL_CANDIDATE: {
+    badge: 'bg-rose-500/20 text-rose-300 border-rose-500/45',
+    ring: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+  },
+  TRIM_REBALANCE: {
+    badge: 'bg-orange-500/20 text-orange-300 border-orange-500/45',
+    ring: 'bg-orange-500/15 text-orange-300 border-orange-500/40',
+  },
+  TAX_LOCKED_HOLD: {
+    badge: 'bg-amber-500/20 text-amber-300 border-amber-500/45',
+    ring: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+  },
+  ADD_CANDIDATE: {
+    badge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/45',
+    ring: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+  },
+  CORE_HOLD: {
+    badge: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+    ring: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+  },
+};
 
 const TIER_STYLES: Record<
   RecommendationTier,
@@ -165,8 +220,15 @@ const PILLAR_INFO: Record<string, InfoTipContent> = {
   },
 };
 
-export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboardProps) {
+export function WatchlistDashboard({
+  snapshot,
+  privacyMode,
+  initialMode = 'portfolio',
+  initialFocusUuid = null,
+  onFocusHandled,
+}: WatchlistDashboardProps) {
   const watchlists = snapshot.client.watchlists;
+  const [researchMode, setResearchMode] = useState<ResearchMode>(initialMode);
   const [selectedWlIdx, setSelectedWlIdx] = useState(0);
   const [fundamentalsMap, setFundamentalsMap] = useState<Record<string, SecurityFundamentals>>({});
   const [liveEtfCache, setLiveEtfCache] = useState<Record<string, LiveEtfData>>({});
@@ -176,10 +238,25 @@ export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboard
   const [fundProgress, setFundProgress] = useState<{ done: number; total: number } | null>(null);
   const [fundStatus, setFundStatus] = useState<string | null>(null);
 
-  const [filterMode, setFilterMode] = useState<FilterMode>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('score');
-  const [expandedUuid, setExpandedUuid] = useState<string | null>(null);
-  const autoFetchedRef = useRef(false);
+  const [wlFilterMode, setWlFilterMode] = useState<WatchlistFilterMode>('all');
+  const [wlSortMode, setWlSortMode] = useState<WatchlistSortMode>('score');
+  const [pfFilterMode, setPfFilterMode] = useState<PortfolioFilterMode>('all');
+  const [pfSortMode, setPfSortMode] = useState<PortfolioSortMode>('weight');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [expandedUuid, setExpandedUuid] = useState<string | null>(initialFocusUuid);
+  const autoFetchedModesRef = useRef<Set<ResearchMode>>(new Set());
+
+  // Sync deep-link focus when navigating from Holdings -> Research
+  useEffect(() => {
+    if (initialFocusUuid) {
+      setResearchMode('portfolio');
+      setPfFilterMode('all');
+      setSearchQuery('');
+      setExpandedUuid(initialFocusUuid);
+      onFocusHandled?.();
+    }
+  }, [initialFocusUuid, onFocusHandled]);
 
   useEffect(() => {
     let cancelled = false;
@@ -195,17 +272,25 @@ export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboard
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [snapshot]);
 
   const activeWatchlist = watchlists[selectedWlIdx] ?? watchlists[0] ?? null;
 
-  const activeSecurities = useMemo(() => {
+  const watchlistSecurities = useMemo(() => {
     if (!activeWatchlist) return [];
     const byUuid = new Map(snapshot.client.securities.map((s) => [s.uuid, s]));
     return activeWatchlist.securityUuids
       .map((u) => byUuid.get(u))
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
   }, [activeWatchlist, snapshot.client.securities]);
+
+  const portfolioSecurities = useMemo(
+    () => snapshot.holdings.map((h) => h.security),
+    [snapshot.holdings]
+  );
+
+  const activeSecurities =
+    researchMode === 'portfolio' ? portfolioSecurities : watchlistSecurities;
 
   const handleRefreshFundamentals = useCallback(async () => {
     if (activeSecurities.length === 0 || loadingFund) return;
@@ -228,13 +313,13 @@ export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboard
 
       if (okCount > 0) {
         setFundStatus(
-          `${okCount} von ${activeSecurities.length} Titeln mit aktuellen Fundamentaldaten & Analystenzielen aktualisiert${
-            failCount > 0 ? ` (${failCount} ohne Daten)` : ''
+          `${okCount} Titel mit aktuellen Fundamentaldaten & Analystenzielen aktualisiert${
+            failCount > 0 ? ` (${failCount} ohne Fundamentaldaten)` : ''
           }.`
         );
       } else {
         setFundStatus(
-          'Fundamentaldaten aktuell nicht erreichbar (offline oder blockiert) — Technische Analyse & Depot-Fit bleiben voll aktiv.'
+          'Fundamentaldaten aktuell nicht erreichbar (offline oder blockiert) — Technische Analyse, Steuer-Check & Depot-Fit bleiben voll aktiv.'
         );
       }
     } finally {
@@ -243,21 +328,27 @@ export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboard
     }
   }, [activeSecurities, fundamentalsMap, loadingFund]);
 
-  // Auto-load fundamentals once on first visit if none of the active watchlist securities are cached yet
+  // Auto-load fundamentals once per mode on first visit if almost none of the active securities are cached yet
   useEffect(() => {
-    if (!cacheLoaded || autoFetchedRef.current || activeSecurities.length === 0) return;
-    const missingCount = activeSecurities.filter(
-      (s) => !fundamentalsMap[getFundamentalsKey(s)]
-    ).length;
-    if (missingCount === activeSecurities.length) {
-      autoFetchedRef.current = true;
-      void handleRefreshFundamentals();
-    } else {
-      autoFetchedRef.current = true;
+    if (
+      !cacheLoaded ||
+      loadingFund ||
+      autoFetchedModesRef.current.has(researchMode) ||
+      activeSecurities.length === 0
+    ) {
+      return;
     }
-  }, [cacheLoaded, activeSecurities, fundamentalsMap, handleRefreshFundamentals]);
+    const cachedCount = activeSecurities.filter(
+      (s) => Boolean(fundamentalsMap[getFundamentalsKey(s)])
+    ).length;
+    autoFetchedModesRef.current.add(researchMode);
+    if (cachedCount === 0) {
+      void handleRefreshFundamentals();
+    }
+  }, [cacheLoaded, loadingFund, researchMode, activeSecurities, fundamentalsMap, handleRefreshFundamentals]);
 
-  const evaluations = useMemo(() => {
+  // Watchlist evaluations
+  const watchlistEvaluations = useMemo(() => {
     if (!activeWatchlist) return [];
     return evaluateWatchlist(
       snapshot,
@@ -267,20 +358,35 @@ export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboard
     );
   }, [snapshot, activeWatchlist, fundamentalsMap, liveEtfCache]);
 
-  const filteredEvaluations = useMemo(() => {
-    let list = evaluations.filter((ev) => {
-      if (filterMode === 'buy') {
+  // Portfolio Holdings evaluations + CIO Summary
+  const portfolioResearch = useMemo(
+    () => evaluatePortfolioHoldings(snapshot, fundamentalsMap, liveEtfCache),
+    [snapshot, fundamentalsMap, liveEtfCache]
+  );
+
+  const filteredWatchlist = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    let list = watchlistEvaluations.filter((ev) => {
+      if (q) {
+        const hit =
+          ev.security.name.toLowerCase().includes(q) ||
+          (ev.security.isin?.toLowerCase().includes(q) ?? false) ||
+          (ev.security.tickerSymbol?.toLowerCase().includes(q) ?? false) ||
+          (ev.fundamentals?.symbol.toLowerCase().includes(q) ?? false);
+        if (!hit) return false;
+      }
+      if (wlFilterMode === 'buy') {
         return ev.recommendation === 'STRONG_BUY' || ev.recommendation === 'BUY';
       }
-      if (filterMode === 'hold') return ev.recommendation === 'HOLD';
-      if (filterMode === 'caution') {
+      if (wlFilterMode === 'hold') return ev.recommendation === 'HOLD';
+      if (wlFilterMode === 'caution') {
         return ev.recommendation === 'CAUTION' || ev.recommendation === 'AVOID';
       }
       return true;
     });
 
     list = [...list].sort((a, b) => {
-      switch (sortMode) {
+      switch (wlSortMode) {
         case 'score':
           return b.compositeScore - a.compositeScore;
         case 'upside':
@@ -297,63 +403,133 @@ export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboard
       }
     });
     return list;
-  }, [evaluations, filterMode, sortMode]);
+  }, [watchlistEvaluations, wlFilterMode, wlSortMode, searchQuery]);
+
+  const filteredPortfolio = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    let list = portfolioResearch.evaluations.filter((ev) => {
+      if (q) {
+        const hit =
+          ev.security.name.toLowerCase().includes(q) ||
+          (ev.security.isin?.toLowerCase().includes(q) ?? false) ||
+          (ev.security.tickerSymbol?.toLowerCase().includes(q) ?? false) ||
+          (ev.fundamentals?.symbol.toLowerCase().includes(q) ?? false);
+        if (!hit) return false;
+      }
+      if (pfFilterMode === 'sell') return ev.holdingAction === 'SELL_CANDIDATE';
+      if (pfFilterMode === 'trim') return ev.holdingAction === 'TRIM_REBALANCE';
+      if (pfFilterMode === 'taxLock') return ev.holdingAction === 'TAX_LOCKED_HOLD';
+      if (pfFilterMode === 'add') return ev.holdingAction === 'ADD_CANDIDATE';
+      if (pfFilterMode === 'stocks') return !ev.isEtf && !ev.isCrypto;
+      if (pfFilterMode === 'etfs') return ev.isEtf;
+      return true;
+    });
+
+    list = [...list].sort((a, b) => {
+      switch (pfSortMode) {
+        case 'weight':
+          return b.holding.marketValue - a.holding.marketValue;
+        case 'scoreAsc':
+          return a.compositeScore - b.compositeScore;
+        case 'scoreDesc':
+          return b.compositeScore - a.compositeScore;
+        case 'upside':
+          return (b.fundamentals?.targetUpsidePct ?? -999) - (a.fundamentals?.targetUpsidePct ?? -999);
+        case 'taxHurdle':
+          return b.taxImpact.reinvestmentHurdlePct - a.taxImpact.reinvestmentHurdlePct;
+        case 'pe': {
+          const pa = a.fundamentals?.peTtm && a.fundamentals.peTtm > 0 ? a.fundamentals.peTtm : 9999;
+          const pb = b.fundamentals?.peTtm && b.fundamentals.peTtm > 0 ? b.fundamentals.peTtm : 9999;
+          return pa - pb;
+        }
+        case 'rsi':
+          return (a.technicals.rsi14 ?? 999) - (b.technicals.rsi14 ?? 999);
+      }
+    });
+    return list;
+  }, [portfolioResearch.evaluations, pfFilterMode, pfSortMode, searchQuery]);
 
   const ccy = snapshot.baseCurrency;
+  const pfSummary = portfolioResearch.summary;
 
-  if (watchlists.length === 0) {
-    return (
-      <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-8 text-center space-y-3 mt-4">
-        <Binoculars className="w-9 h-9 text-indigo-400 mx-auto" />
-        <h2 className="text-base font-bold text-white">Keine Watchlist in der Portfolio-Datei</h2>
-        <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
-          Lege in Portfolio Performance unter <strong>Wertpapiere → Watchlists</strong> eine Watchlist
-          mit beobachteten Aktien oder ETFs an und lade die Datei erneut. Alle Titel werden hier
-          automatisch nach KGV, Qualität, Momentum, Analystenzielen und Depot-Fit bewertet.
-        </p>
-      </div>
-    );
-  }
-
-  const buyCount = evaluations.filter(
+  // Watchlist summary stats
+  const buyCount = watchlistEvaluations.filter(
     (e) => e.recommendation === 'STRONG_BUY' || e.recommendation === 'BUY'
   ).length;
-  const topPick = evaluations[0] ?? null;
-  const upsides = evaluations
+  const topPick = watchlistEvaluations[0] ?? null;
+  const wlUpsides = watchlistEvaluations
     .map((e) => e.fundamentals?.targetUpsidePct)
     .filter((v): v is number => v != null && Number.isFinite(v));
-  const avgUpside = upsides.length > 0 ? upsides.reduce((s, v) => s + v, 0) / upsides.length : null;
-  const earningsSoon = evaluations.filter(
+  const avgWlUpside =
+    wlUpsides.length > 0 ? wlUpsides.reduce((s, v) => s + v, 0) / wlUpsides.length : null;
+  const wlEarningsSoon = watchlistEvaluations.filter(
     (e) => e.daysToEarnings != null && e.daysToEarnings >= 0 && e.daysToEarnings <= 14
   );
-  const fundCoveredCount = evaluations.filter((e) => e.hasFundamentals).length;
+  const wlFundCoveredCount = watchlistEvaluations.filter((e) => e.hasFundamentals).length;
 
   return (
     <div className="space-y-4">
-      {/* Header & Watchlist selector + Fundamentals Refresh Bar */}
+      {/* Top Mode Switcher & Fundamentals Refresh Bar */}
       <section className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
-              <h2 className="text-sm font-bold text-white truncate">
-                Investment-Research · {activeWatchlist?.name}
-              </h2>
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResearchMode('portfolio');
+                    setFundStatus(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    researchMode === 'portfolio'
+                      ? 'bg-indigo-500 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5" />
+                  Mein Depot ({snapshot.holdings.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResearchMode('watchlist');
+                    setFundStatus(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    researchMode === 'watchlist'
+                      ? 'bg-indigo-500 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Binoculars className="w-3.5 h-3.5" />
+                  Watchlist ({activeWatchlist?.securityUuids.length ?? 0})
+                </button>
+              </div>
               <InfoTip
-                title="6-Säulen Investment-Research-Modell"
-                body="Jeder Watchlist-Titel wird auf Basis von 6 institutionellen Säulen (0–100 Punkte) bewertet: Bewertung (25 %: KGV, PEG, EV/EBITDA, FCF-Rendite, KUV/Wachstum), Qualität & Moat (20 %: ROIC, ROE, Margen, Rule of 40, Bilanz), Technik & Einstiegs-Timing (20 %: SMA 20/50/200, RSI-14, MACD, Bollinger, 12-1M Momentum), Wachstum (15 %: Umsatz & EPS YoY), Wall-Street-Konsens & Earnings-Radar (10 %) sowie Risiko & Depot-Fit (10 %: Volatilität, echte Korrelation & Überschneidung zu deinem Depot). Bei jedem Live-Kurs-Update werden alle Kennzahlen automatisch neu berechnet. Keine Anlageberatung im rechtlichen Sinne."
+                title="6-Säulen Investment-Research (Depot & Watchlist)"
+                body="Bewertet sowohl deine bestehenden Depot-Positionen (ETFs & Einzelaktien) als auch deine Watchlist im selben 6-Säulen-Modell (0–100 Punkte): Bewertung (25 %), Qualität & Moat (20 %), Technik & Timing (20 %), Wachstum (15 %), Wall-Street-Konsens & Earnings (10 %) sowie Risiko & Depot-Fit (10 %). Für Bestandspositionen integriert das Modell zusätzlich die deutsche Abgeltungssteuer, 30 % ETF-Teilfreistellung, Krypto-1J-Frist (§ 23 EStG) und Reinvestitions-Hürde, um echte Verkaufs- und Trim-Kandidaten von Steuer-Lock-In-Positionen zu trennen. Keine Anlageberatung."
               />
             </div>
             <p className="text-[11px] text-slate-400">
-              {fundCoveredCount}/{evaluations.length} Titel mit Fundamentaldaten &amp; Analystenkonsens
-              {' · '}Technik &amp; Depot-Fit werden bei jedem Kurs-Update automatisch neu berechnet.
+              {researchMode === 'portfolio' ? (
+                <>
+                  {pfSummary.fundamentalsCoveredCount}/{pfSummary.totalHoldingsCount} Positionen mit
+                  Fundamentaldaten &amp; Analystenkonsens · inkl. DE-Steuer- &amp; Verkaufs-Check.
+                </>
+              ) : (
+                <>
+                  {wlFundCoveredCount}/{watchlistEvaluations.length} Watchlist-Titel mit
+                  Fundamentaldaten &amp; Analystenkonsens · Live-Neuberechnung bei jedem Kurs-Update.
+                </>
+              )}
             </p>
           </div>
 
           <button
             type="button"
             onClick={() => void handleRefreshFundamentals()}
-            disabled={loadingFund}
+            disabled={loadingFund || activeSecurities.length === 0}
             className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 text-xs font-semibold transition-colors disabled:opacity-60 shrink-0"
           >
             {loadingFund ? (
@@ -363,11 +539,13 @@ export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboard
             )}
             {loadingFund && fundProgress
               ? `Lade (${fundProgress.done}/${fundProgress.total})…`
-              : 'Fundamentaldaten & Analysten aktualisieren'}
+              : researchMode === 'portfolio'
+              ? 'Depot-Fundamentaldaten aktualisieren'
+              : 'Watchlist-Fundamentaldaten aktualisieren'}
           </button>
         </div>
 
-        {watchlists.length > 1 && (
+        {researchMode === 'watchlist' && watchlists.length > 1 && (
           <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-800/80">
             {watchlists.map((wl, idx) => (
               <button
@@ -394,162 +572,525 @@ export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboard
         )}
       </section>
 
-      {/* Summary KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-        <KpiCard
-          label="Kauf-Kandidaten"
-          value={`${buyCount} / ${evaluations.length}`}
-          subValue="Score ≥ 65 (Kauf / Starker Kauf)"
-          tone={buyCount > 0 ? 'positive' : 'neutral'}
-          icon={<Award className="w-4 h-4 text-emerald-400" />}
-          info={{
-            title: 'Kauf-Kandidaten (Score ≥ 65)',
-            body: 'Anzahl der Watchlist-Titel, die im 6-Säulen-Modell mindestens 65 von 100 Punkten erreichen (Kauf ab 65, Starker Kauf ab 78).',
-            tip: 'Auch bei hohem Score immer Earnings-Termin und bestehende ETF-Überschneidung prüfen.',
-          }}
-        />
-        <KpiCard
-          label="Top-Pick aktuell"
-          value={topPick ? `${topPick.compositeScore}/100` : '–'}
-          subValue={topPick ? `${topPick.security.name} · ${topPick.recommendationLabel}` : 'Keine Titel'}
-          tone={topPick && topPick.compositeScore >= 65 ? 'positive' : 'neutral'}
-          icon={<Target className="w-4 h-4 text-indigo-400" />}
-          info={{
-            title: 'Top-Pick der Watchlist',
-            body: 'Der Titel mit dem aktuell höchsten gewichteten Gesamt-Score aus Bewertung, Qualität, Technik, Wachstum, Analystenkonsens und Depot-Fit.',
-          }}
-        />
-        <KpiCard
-          label="Ø Analysten-Upside"
-          value={avgUpside != null ? formatPercent(avgUpside) : '–'}
-          subValue={upsides.length > 0 ? `Basis: ${upsides.length} Kursziele (12M)` : 'Fundamentaldaten laden'}
-          tone={avgUpside != null ? (avgUpside >= 10 ? 'positive' : avgUpside < 0 ? 'negative' : 'neutral') : 'neutral'}
-          icon={<TrendingUp className="w-4 h-4 text-sky-400" />}
-          info={{
-            title: 'Durchschnittliches Analysten-Kurspotenzial',
-            body: 'Mittlerer Abstand zwischen aktuellem Kurs und den 12-Monats-Konsenskurszielen der Wall-Street-Analysten über alle bewerteten Watchlist-Aktien.',
-            formula: '(Konsens-Kursziel 12M − aktueller Kurs) ÷ aktueller Kurs',
-          }}
-        />
-        <KpiCard
-          label="Earnings-Radar (≤14T)"
-          value={`${earningsSoon.length} Titel`}
-          subValue={
-            earningsSoon.length > 0
-              ? earningsSoon.map((e) => e.fundamentals?.symbol || e.security.tickerSymbol || e.security.name).join(', ')
-              : 'Keine akuten Quartalszahlen'
-          }
-          tone={earningsSoon.length > 0 ? 'accent' : 'neutral'}
-          icon={<CalendarClock className="w-4 h-4 text-amber-400" />}
-          info={{
-            title: 'Earnings-Event-Radar',
-            body: 'Warnt vor Titeln, die in den nächsten 14 Tagen Quartalszahlen veröffentlichen. Rund um Earnings treten oft Kurssprünge von ±10–20 % auf.',
-            tip: 'Vor Zahlen besser keine Vollposition eröffnen — lieber nach dem Bericht oder maximal 1/3 als erste Tranche.',
-          }}
-        />
-      </div>
-
-      {/* Filter & Sort Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ['all', `Alle (${evaluations.length})`],
-              ['buy', `Kauf (${buyCount})`],
-              ['hold', `Beobachten (${evaluations.filter((e) => e.recommendation === 'HOLD').length})`],
-              [
-                'caution',
-                `Vorsicht (${
-                  evaluations.filter((e) => e.recommendation === 'CAUTION' || e.recommendation === 'AVOID')
-                    .length
-                })`,
-              ],
-            ] as Array<[FilterMode, string]>
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setFilterMode(id)}
-              className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                filterMode === id
-                  ? 'bg-indigo-500 text-white font-semibold'
-                  : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-slate-500 mr-0.5">Sortierung:</span>
-          {(
-            [
-              ['score', 'Score'],
-              ['upside', 'Upside %'],
-              ['pe', 'KGV'],
-              ['momentum', '12M Mom.'],
-              ['rsi', 'RSI niedrig'],
-            ] as Array<[SortMode, string]>
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setSortMode(id)}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
-                sortMode === id
-                  ? 'bg-slate-200 text-slate-950 font-semibold'
-                  : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Research Cards */}
-      <div className="space-y-3">
-        {filteredEvaluations.length === 0 ? (
-          <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-8 text-center text-xs text-slate-400">
-            Keine Watchlist-Titel in dieser Filterkategorie.
-          </div>
-        ) : (
-          filteredEvaluations.map((ev) => (
-            <WatchlistCard
-              key={ev.security.uuid}
-              ev={ev}
-              ccy={ccy}
-              privacyMode={privacyMode}
-              expanded={expandedUuid === ev.security.uuid}
-              onToggle={() =>
-                setExpandedUuid((prev) => (prev === ev.security.uuid ? null : ev.security.uuid))
+      {/* ===================================================================== */}
+      {/* PORTFOLIO RESEARCH MODE (ALL EXISTING HOLDINGS + TAX-AWARE CIO REVIEW) */}
+      {/* ===================================================================== */}
+      {researchMode === 'portfolio' ? (
+        <>
+          {/* 1. Portfolio CIO Executive KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+            <KpiCard
+              label="Depot-Score (gew.)"
+              value={`${pfSummary.weightedPortfolioScore}/100`}
+              subValue={`${pfSummary.fundamentalsCoveredCount}/${pfSummary.totalHoldingsCount} Positionen fundamental abgedeckt`}
+              tone={
+                pfSummary.weightedPortfolioScore >= 65
+                  ? 'positive'
+                  : pfSummary.weightedPortfolioScore < 50
+                  ? 'negative'
+                  : 'neutral'
               }
+              icon={<Award className="w-4 h-4 text-indigo-400" />}
+              info={{
+                title: 'Kapitalgewichteter Depot-Score',
+                body: 'Marktwert-gewichteter Durchschnitt der 6-Säulen-Scores über alle offenen Positionen deines Depots — große Kernpositionen zählen entsprechend stärker als kleine Nebenwerte.',
+              }}
             />
-          ))
-        )}
-      </div>
+            <KpiCard
+              label="Ø Analysten-Upside"
+              value={
+                pfSummary.weightedAnalystUpsidePct != null
+                  ? formatPercent(pfSummary.weightedAnalystUpsidePct)
+                  : '–'
+              }
+              subValue={
+                pfSummary.impliedUpsideEur != null
+                  ? `Implizit ${formatCurrency(pfSummary.impliedUpsideEur, ccy, privacyMode, {
+                      signed: true,
+                      compact: true,
+                    })} (12M)`
+                  : 'Fundamentaldaten laden'
+              }
+              tone={
+                pfSummary.weightedAnalystUpsidePct != null
+                  ? pfSummary.weightedAnalystUpsidePct >= 8
+                    ? 'positive'
+                    : pfSummary.weightedAnalystUpsidePct < 0
+                    ? 'negative'
+                    : 'neutral'
+                  : 'neutral'
+              }
+              icon={<TrendingUp className="w-4 h-4 text-sky-400" />}
+              info={{
+                title: 'Kapitalgewichtetes Wall-Street-Kurspotenzial (12M)',
+                body: 'Gewichtet das 12-Monats-Kurspotenzial der Analysten nach dem Marktwert deiner abgedeckten Einzelaktien und errechnet daraus das implizite Euro-Potenzial deines Aktienbuchs.',
+                formula: '∑ (Marktwert_i × Upside_i) ÷ ∑ Marktwert_i',
+              }}
+            />
+            <KpiCard
+              label="Earnings-Radar (≤14T)"
+              value={`${pfSummary.earningsSoon.length} Titel`}
+              subValue={
+                pfSummary.earningsSoon.length > 0
+                  ? `${pfSummary.earningsSoonWeightPct.toFixed(1)} % Depot (${formatCurrency(
+                      pfSummary.earningsSoonValueEur,
+                      ccy,
+                      privacyMode,
+                      { compact: true }
+                    )})`
+                  : 'Keine akuten Quartalszahlen'
+              }
+              tone={pfSummary.earningsSoon.length > 0 ? 'accent' : 'neutral'}
+              icon={<CalendarClock className="w-4 h-4 text-amber-400" />}
+              info={{
+                title: 'Depot-Earnings-Radar (14 Tage)',
+                body: 'Zeigt nicht nur die Anzahl der Depot-Aktien mit anstehenden Quartalszahlen, sondern vor allem wie viel Prozent und Euro deines Gesamtvermögens akut Event-Risiko tragen.',
+              }}
+            />
+            <KpiCard
+              label="Verkauf / Trim / Steuer"
+              value={`${pfSummary.sellCandidates.length} Verk. · ${pfSummary.trimCandidates.length} Trim`}
+              subValue={
+                pfSummary.taxLockedHolds.length > 0 || pfSummary.harvestableTaxCreditFromSellsEur >= 50
+                  ? `Steuer-Lock: ${pfSummary.taxLockedHolds.length}${
+                      pfSummary.harvestableTaxCreditFromSellsEur >= 50
+                        ? ` · Verlusttopf +${formatCurrency(
+                            pfSummary.harvestableTaxCreditFromSellsEur,
+                            ccy,
+                            privacyMode,
+                            { compact: true, decimals: 0 }
+                          )}`
+                        : ''
+                    }`
+                  : 'Kein akuter Verkaufsdruck'
+              }
+              tone={pfSummary.sellCandidates.length > 0 ? 'negative' : pfSummary.trimCandidates.length > 0 ? 'accent' : 'positive'}
+              icon={<Scale className="w-4 h-4 text-rose-400" />}
+              info={{
+                title: 'Steueradjustierter Handlungsbedarf',
+                body: 'Trennt sauber zwischen echten Verkaufskandidaten (schwach + geringe Steuerlast oder Verlusttopf-Vorteil), Trim-Kandidaten (Klumpenrisiko > 8 % / überhitzt) und Steuer-Lock-In-Positionen (angeschlagen, aber zu hohe Steuer-Hürde für Verkauf).',
+              }}
+            />
+          </div>
+
+          {/* 2. Institutional CIO Portfolio Diagnostics & Action Alerts */}
+          <section className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-3.5 sm:p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  CIO Portfolio-Diagnose &amp; Aktienbuch-Qualität
+                </h3>
+                <InfoTip
+                  title="Was institutionelle Portfoliomanager täglich prüfen"
+                  body="Aggregiert dein gesamtes Aktienbuch wie einen eigenen Fonds: Harmonisches Portfolio-KGV (vermeidet Verzerrung durch teure Ausreißer), kapitalgewichtete Kapitalrendite (ROIC), Umsatzdynamik, Trend-Breite (wie viele Titel unter SMA 200 liegen) sowie konkrete steueradjustierte Handlungssignale."
+                />
+              </div>
+              {pfSummary.addCandidates.length > 0 && (
+                <span className="text-[11px] font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-0.5 rounded-full">
+                  {pfSummary.addCandidates.length} Nachkauf-Kandidaten im Depot
+                </span>
+              )}
+            </div>
+
+            {/* Aggregate Stock Book Valuation / Quality / Breadth Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs tabular-nums">
+              <div className="rounded-xl bg-slate-950/65 border border-slate-800/80 px-3 py-2">
+                <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                  <span>Aktien-KGV (harm.)</span>
+                  <InfoTip
+                    title="Harmonisches Portfolio-KGV"
+                    body="Institutionell korrekter KGV-Durchschnitt deiner Einzelaktien (über Gewinnrendite E/P gewichtet), damit eine einzelne Aktie mit KGV 100 den Schnitt nicht künstlich verzerrt."
+                    formula="∑ Gewicht_i ÷ ∑ (Gewicht_i ÷ KGV_i)"
+                  />
+                </div>
+                <div className="text-sm font-bold mt-0.5">
+                  <ColoredVal
+                    text={pfSummary.weightedStockPe != null ? `${fmtNum(pfSummary.weightedStockPe, 1)}x` : '–'}
+                    score={scorePe(pfSummary.weightedStockPe, false)}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-950/65 border border-slate-800/80 px-3 py-2">
+                <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                  <span>Ø ROIC (gew.)</span>
+                  <InfoTip
+                    title="Kapitalgewichteter ROIC"
+                    body="Durchschnittliche Kapitalrendite deiner abgedeckten Einzelaktien — zeigt die strukturelle Burggraben-Qualität deines Aktienbuchs (> 15 % = Qualitätsdepot)."
+                  />
+                </div>
+                <div className="text-sm font-bold mt-0.5">
+                  <ColoredVal
+                    text={pfSummary.weightedStockRoicPct != null ? fmtNum(pfSummary.weightedStockRoicPct, 1, ' %') : '–'}
+                    score={scoreRoic(pfSummary.weightedStockRoicPct)}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-950/65 border border-slate-800/80 px-3 py-2">
+                <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                  <span>Ø Umsatz YoY</span>
+                  <InfoTip
+                    title="Gewichtetes Umsatzwachstum"
+                    body="Kapitalgewichtetes jährliches Umsatzwachstum deiner abgedeckten Einzelaktien — zeigt die organische Wachstumsdynamik deines Depots."
+                  />
+                </div>
+                <div className="text-sm font-bold mt-0.5">
+                  <ColoredVal
+                    text={
+                      pfSummary.weightedStockRevGrowthPct != null
+                        ? formatPercent(pfSummary.weightedStockRevGrowthPct)
+                        : '–'
+                    }
+                    score={scoreRevenueGrowth(pfSummary.weightedStockRevGrowthPct)}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-950/65 border border-slate-800/80 px-3 py-2">
+                <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                  <span>Unter SMA 200</span>
+                  <InfoTip
+                    title="Marktbreite (Abwärtstrends)"
+                    body="Anzahl deiner offenen Depot-Positionen, die aktuell unterhalb ihrer 50- und 200-Tage-Linie notieren."
+                  />
+                </div>
+                <div
+                  className={`text-sm font-bold mt-0.5 ${
+                    pfSummary.downtrendCount === 0
+                      ? 'text-emerald-400'
+                      : pfSummary.downtrendCount >= 8
+                      ? 'text-rose-400'
+                      : 'text-amber-300'
+                  }`}
+                >
+                  {pfSummary.downtrendCount} / {pfSummary.totalHoldingsCount}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-950/65 border border-slate-800/80 px-3 py-2 col-span-2 sm:col-span-1">
+                <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                  <span>Überhitzt (RSI≥72)</span>
+                  <InfoTip
+                    title="Kurzfristig überhitzte Positionen"
+                    body="Positionen mit RSI-14 ≥ 72 — statistisch oft reif für eine kurze Verschnaufpause oder Teilgewinnmitnahme bei übergewichteten Einzelaktien."
+                  />
+                </div>
+                <div
+                  className={`text-sm font-bold mt-0.5 ${
+                    pfSummary.overheatedCount === 0 ? 'text-emerald-400' : 'text-amber-300'
+                  }`}
+                >
+                  {pfSummary.overheatedCount} Titel
+                </div>
+              </div>
+            </div>
+
+            {/* Concrete CIO Insights */}
+            {pfSummary.cioInsights.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                {pfSummary.cioInsights.map((ins, i) => {
+                  const toneClasses =
+                    ins.tone === 'danger'
+                      ? 'bg-rose-500/8 border-rose-500/30 text-rose-200'
+                      : ins.tone === 'warning'
+                      ? 'bg-amber-500/8 border-amber-500/30 text-amber-200'
+                      : ins.tone === 'positive'
+                      ? 'bg-emerald-500/8 border-emerald-500/30 text-emerald-200'
+                      : 'bg-sky-500/8 border-sky-500/30 text-sky-200';
+                  return (
+                    <div key={i} className={`rounded-xl border px-3 py-2 space-y-0.5 ${toneClasses}`}>
+                      <div className="font-bold text-[11px]">{ins.title}</div>
+                      <p className="text-[11px] text-slate-300 leading-snug">{ins.detail}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* 3. Search + Portfolio Filter & Sort Controls */}
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Depot-Position nach Name, ISIN oder Ticker filtern…"
+                className="w-full rounded-xl bg-slate-900 border border-slate-800 pl-10 pr-4 py-2 text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ['all', `Alle (${pfSummary.totalHoldingsCount})`],
+                    ['sell', `Verkauf prüfen (${pfSummary.sellCandidates.length})`],
+                    ['trim', `Trimmen (${pfSummary.trimCandidates.length})`],
+                    ['taxLock', `Steuer-Halten (${pfSummary.taxLockedHolds.length})`],
+                    ['add', `Aufstocken (${pfSummary.addCandidates.length})`],
+                    [
+                      'stocks',
+                      `Aktien (${
+                        portfolioResearch.evaluations.filter((e) => !e.isEtf && !e.isCrypto).length
+                      })`,
+                    ],
+                    ['etfs', `ETFs (${portfolioResearch.evaluations.filter((e) => e.isEtf).length})`],
+                  ] as Array<[PortfolioFilterMode, string]>
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setPfFilterMode(id)}
+                    className={`px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
+                      pfFilterMode === id
+                        ? id === 'sell'
+                          ? 'bg-rose-500 text-white font-semibold'
+                          : id === 'trim'
+                          ? 'bg-orange-500 text-white font-semibold'
+                          : id === 'taxLock'
+                          ? 'bg-amber-500 text-slate-950 font-semibold'
+                          : id === 'add'
+                          ? 'bg-emerald-500 text-slate-950 font-semibold'
+                          : 'bg-indigo-500 text-white font-semibold'
+                        : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-500 mr-0.5">Sortierung:</span>
+                {(
+                  [
+                    ['weight', 'Gewicht'],
+                    ['scoreAsc', 'Score ↑'],
+                    ['scoreDesc', 'Score ↓'],
+                    ['upside', 'Upside %'],
+                    ['taxHurdle', 'Steuer-Hürde'],
+                    ['pe', 'KGV'],
+                    ['rsi', 'RSI'],
+                  ] as Array<[PortfolioSortMode, string]>
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setPfSortMode(id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                      pfSortMode === id
+                        ? 'bg-slate-200 text-slate-950 font-semibold'
+                        : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 4. Portfolio Research Cards */}
+          <div className="space-y-3">
+            {filteredPortfolio.length === 0 ? (
+              <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-8 text-center text-xs text-slate-400">
+                Keine Depot-Positionen in dieser Filterkategorie.
+              </div>
+            ) : (
+              filteredPortfolio.map((ev) => (
+                <WatchlistCard
+                  key={ev.security.uuid}
+                  ev={ev}
+                  holdingEval={ev}
+                  ccy={ccy}
+                  privacyMode={privacyMode}
+                  expanded={expandedUuid === ev.security.uuid}
+                  onToggle={() =>
+                    setExpandedUuid((prev) => (prev === ev.security.uuid ? null : ev.security.uuid))
+                  }
+                />
+              ))
+            )}
+          </div>
+        </>
+      ) : watchlists.length === 0 ? (
+        <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-8 text-center space-y-3 mt-4">
+          <Binoculars className="w-9 h-9 text-indigo-400 mx-auto" />
+          <h2 className="text-base font-bold text-white">Keine Watchlist in der Portfolio-Datei</h2>
+          <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+            Lege in Portfolio Performance unter <strong>Wertpapiere → Watchlists</strong> eine Watchlist
+            mit beobachteten Aktien oder ETFs an und lade die Datei erneut. Alle Titel werden hier
+            automatisch nach KGV, Qualität, Momentum, Analystenzielen und Depot-Fit bewertet.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Watchlist Summary KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+            <KpiCard
+              label="Kauf-Kandidaten"
+              value={`${buyCount} / ${watchlistEvaluations.length}`}
+              subValue="Score ≥ 65 (Kauf / Starker Kauf)"
+              tone={buyCount > 0 ? 'positive' : 'neutral'}
+              icon={<Award className="w-4 h-4 text-emerald-400" />}
+              info={{
+                title: 'Kauf-Kandidaten (Score ≥ 65)',
+                body: 'Anzahl der Watchlist-Titel, die im 6-Säulen-Modell mindestens 65 von 100 Punkten erreichen (Kauf ab 65, Starker Kauf ab 78).',
+                tip: 'Auch bei hohem Score immer Earnings-Termin und bestehende ETF-Überschneidung prüfen.',
+              }}
+            />
+            <KpiCard
+              label="Top-Pick aktuell"
+              value={topPick ? `${topPick.compositeScore}/100` : '–'}
+              subValue={topPick ? `${topPick.security.name} · ${topPick.recommendationLabel}` : 'Keine Titel'}
+              tone={topPick && topPick.compositeScore >= 65 ? 'positive' : 'neutral'}
+              icon={<Target className="w-4 h-4 text-indigo-400" />}
+              info={{
+                title: 'Top-Pick der Watchlist',
+                body: 'Der Titel mit dem aktuell höchsten gewichteten Gesamt-Score aus Bewertung, Qualität, Technik, Wachstum, Analystenkonsens und Depot-Fit.',
+              }}
+            />
+            <KpiCard
+              label="Ø Analysten-Upside"
+              value={avgWlUpside != null ? formatPercent(avgWlUpside) : '–'}
+              subValue={wlUpsides.length > 0 ? `Basis: ${wlUpsides.length} Kursziele (12M)` : 'Fundamentaldaten laden'}
+              tone={avgWlUpside != null ? (avgWlUpside >= 10 ? 'positive' : avgWlUpside < 0 ? 'negative' : 'neutral') : 'neutral'}
+              icon={<TrendingUp className="w-4 h-4 text-sky-400" />}
+              info={{
+                title: 'Durchschnittliches Analysten-Kurspotenzial',
+                body: 'Mittlerer Abstand zwischen aktuellem Kurs und den 12-Monats-Konsenskurszielen der Wall-Street-Analysten über alle bewerteten Watchlist-Aktien.',
+                formula: '(Konsens-Kursziel 12M − aktueller Kurs) ÷ aktueller Kurs',
+              }}
+            />
+            <KpiCard
+              label="Earnings-Radar (≤14T)"
+              value={`${wlEarningsSoon.length} Titel`}
+              subValue={
+                wlEarningsSoon.length > 0
+                  ? wlEarningsSoon.map((e) => e.fundamentals?.symbol || e.security.tickerSymbol || e.security.name).join(', ')
+                  : 'Keine akuten Quartalszahlen'
+              }
+              tone={wlEarningsSoon.length > 0 ? 'accent' : 'neutral'}
+              icon={<CalendarClock className="w-4 h-4 text-amber-400" />}
+              info={{
+                title: 'Earnings-Event-Radar',
+                body: 'Warnt vor Titeln, die in den nächsten 14 Tagen Quartalszahlen veröffentlichen. Rund um Earnings treten oft Kurssprünge von ±10–20 % auf.',
+                tip: 'Vor Zahlen besser keine Vollposition eröffnen — lieber nach dem Bericht oder maximal 1/3 als erste Tranche.',
+              }}
+            />
+          </div>
+
+          {/* Watchlist Filter & Sort Controls */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['all', `Alle (${watchlistEvaluations.length})`],
+                  ['buy', `Kauf (${buyCount})`],
+                  ['hold', `Beobachten (${watchlistEvaluations.filter((e) => e.recommendation === 'HOLD').length})`],
+                  [
+                    'caution',
+                    `Vorsicht (${
+                      watchlistEvaluations.filter((e) => e.recommendation === 'CAUTION' || e.recommendation === 'AVOID')
+                        .length
+                    })`,
+                  ],
+                ] as Array<[WatchlistFilterMode, string]>
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setWlFilterMode(id)}
+                  className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                    wlFilterMode === id
+                      ? 'bg-indigo-500 text-white font-semibold'
+                      : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-500 mr-0.5">Sortierung:</span>
+              {(
+                [
+                  ['score', 'Score'],
+                  ['upside', 'Upside %'],
+                  ['pe', 'KGV'],
+                  ['momentum', '12M Mom.'],
+                  ['rsi', 'RSI niedrig'],
+                ] as Array<[WatchlistSortMode, string]>
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setWlSortMode(id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                    wlSortMode === id
+                      ? 'bg-slate-200 text-slate-950 font-semibold'
+                      : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Watchlist Research Cards */}
+          <div className="space-y-3">
+            {filteredWatchlist.length === 0 ? (
+              <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-8 text-center text-xs text-slate-400">
+                Keine Watchlist-Titel in dieser Filterkategorie.
+              </div>
+            ) : (
+              filteredWatchlist.map((ev) => (
+                <WatchlistCard
+                  key={ev.security.uuid}
+                  ev={ev}
+                  ccy={ccy}
+                  privacyMode={privacyMode}
+                  expanded={expandedUuid === ev.security.uuid}
+                  onToggle={() =>
+                    setExpandedUuid((prev) => (prev === ev.security.uuid ? null : ev.security.uuid))
+                  }
+                />
+              ))
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
 function WatchlistCard({
   ev,
+  holdingEval,
   ccy,
   privacyMode,
   expanded,
   onToggle,
 }: {
   ev: WatchlistEvaluation;
+  holdingEval?: HoldingResearchEvaluation;
   ccy: string;
   privacyMode: boolean;
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const style = TIER_STYLES[ev.recommendation];
+  const tierStyle = TIER_STYLES[ev.recommendation];
+  const actionStyle = holdingEval ? HOLDING_ACTION_STYLES[holdingEval.holdingAction] : null;
   const f = ev.fundamentals;
   const t = ev.technicals;
   const fit = ev.portfolioFit;
+  const tax = holdingEval?.taxImpact;
 
   return (
     <article className="rounded-2xl bg-slate-900/90 border border-slate-800/90 overflow-hidden transition-colors hover:border-slate-700">
@@ -573,17 +1114,44 @@ function WatchlistCard({
                 {ev.security.name}
               </span>
               <span
-                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${style.badge}`}
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                  actionStyle ? actionStyle.badge : tierStyle.badge
+                }`}
               >
-                {ev.recommendationLabel}
+                {holdingEval ? holdingEval.holdingActionLabel : ev.recommendationLabel}
               </span>
+              {holdingEval && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700/80 tabular-nums shrink-0">
+                  {holdingEval.portfolioWeightPct.toFixed(1)} % ·{' '}
+                  {formatCurrency(holdingEval.holding.marketValue, ccy, privacyMode, {
+                    compact: true,
+                  })}
+                </span>
+              )}
+              {holdingEval && tax && tax.reinvestmentHurdlePct >= 5 && (
+                <span
+                  className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/25 tabular-nums shrink-0"
+                  title={`Steuer bei Vollverkauf ~${Math.round(tax.estimatedTaxOnFullSaleEur)} € · Reinvestitions-Hürde +${tax.reinvestmentHurdlePct.toFixed(1)} %`}
+                >
+                  Steuer-Hürde +{tax.reinvestmentHurdlePct.toFixed(1)} %
+                </span>
+              )}
+              {holdingEval && tax && tax.taxLossCreditEur >= 50 && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 tabular-nums shrink-0">
+                  Verlusttopf +
+                  {formatCurrency(tax.taxLossCreditEur, ccy, privacyMode, {
+                    compact: true,
+                    decimals: 0,
+                  })}
+                </span>
+              )}
               {ev.daysToEarnings != null && ev.daysToEarnings >= 0 && ev.daysToEarnings <= 14 && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35 shrink-0">
                   <AlertTriangle className="w-3 h-3" />
                   Earnings in {ev.daysToEarnings}T
                 </span>
               )}
-              {fit.totalExistingExposurePct >= 0.1 && (
+              {!holdingEval && fit.totalExistingExposurePct >= 0.1 && (
                 <span
                   className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/25 shrink-0"
                   title={
@@ -603,6 +1171,18 @@ function WatchlistCard({
               <span className="font-mono text-slate-300">
                 {f?.symbol || ev.security.tickerSymbol || ev.security.isin || '–'}
               </span>
+              {holdingEval && (
+                <>
+                  <span>·</span>
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      holdingEval.holding.unrealizedGain >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    Buch-G/V {formatPercent(holdingEval.holding.unrealizedGainPct)}
+                  </span>
+                </>
+              )}
               {f?.industry && (
                 <>
                   <span>·</span>
@@ -636,7 +1216,9 @@ function WatchlistCard({
 
             <div className="flex items-center gap-1 shrink-0">
               <div
-                className={`w-12 h-12 rounded-2xl border flex flex-col items-center justify-center shrink-0 ${style.ring}`}
+                className={`w-12 h-12 rounded-2xl border flex flex-col items-center justify-center shrink-0 ${
+                  actionStyle ? actionStyle.ring : tierStyle.ring
+                }`}
                 title="6-Säulen Gesamt-Score (0–100)"
               >
                 <span className="text-base font-black leading-none tabular-nums">
@@ -647,7 +1229,7 @@ function WatchlistCard({
               <InfoTip
                 title="6-Säulen Gesamt-Score (0–100)"
                 body="Gewichteter Gesamt-Score aus Bewertung (25 %), Qualität & Moat (20 %), Technik & Timing (20 %), Wachstum (15 %), Analystenkonsens (10 %) und Risiko/Depot-Fit (10 %)."
-                tip="≥ 78: Starker Kauf · 65–77: Kauf · 50–64: Beobachten · 38–49: Vorsicht · < 38: Meiden."
+                tip="≥ 78: Starker Kauf · 65–77: Kauf · 50–64: Beobachten · 38–49: Vorsicht · < 38: Meiden. Bei Depot-Positionen wird zusätzlich deine individuelle deutsche Steuerlast berücksichtigt."
               />
             </div>
 
@@ -773,6 +1355,131 @@ function WatchlistCard({
       {/* Expanded Institutional Equity Research Dossier */}
       {expanded && (
         <div className="px-3.5 sm:px-4 pb-4 pt-3 border-t border-slate-800/80 bg-slate-950/45 space-y-4">
+          {/* 0. Portfolio Holder German Tax & Position Management Panel */}
+          {holdingEval && tax && (
+            <div className="rounded-2xl bg-slate-900/90 border border-amber-500/25 p-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>Bestands- &amp; DE-Steuer-Check (bei Verkauf)</span>
+                  <InfoTip
+                    title="Steuerbewusstes Positions-Management (DE)"
+                    body="Bei Bestandspositionen reicht der reine Score nicht — ein Verkauf löst deutsche Abgeltungssteuer + Soli (26,375 %, bei Aktien-ETFs effektiv 18,46 % dank 30 % Teilfreistellung) bzw. bei Krypto unter 1 Jahr den Einkommensteuersatz aus. Die Reinvestitions-Hürde zeigt exakt, wie viel % ein Ersatz-Investment mehr verdienen muss, um die sofortige Steuerlast überhaupt wieder einzuholen."
+                    formula="Reinvestitions-Hürde = Steueranteil ÷ (1 − Steueranteil)"
+                  />
+                </div>
+                <span className="text-[10px] text-slate-400 font-medium">
+                  {tax.taxClassLabel}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
+                <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+                  <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                    <span>Buchgewinn (FIFO)</span>
+                    <InfoTip
+                      title="Unrealisierter FIFO-Gewinn & XIRR"
+                      body="Aktueller Buchgewinn bzw. -verlust deiner offenen Position gegenüber deinem FIFO-Einstandswert sowie deine persönliche Jahresrendite (XIRR inkl. Dividenden)."
+                    />
+                  </div>
+                  <div
+                    className={`font-bold mt-0.5 ${
+                      tax.unrealizedGainEur >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {formatCurrency(tax.unrealizedGainEur, ccy, privacyMode, {
+                      signed: true,
+                      compact: true,
+                    })}{' '}
+                    ({formatPercent(tax.unrealizedGainPct)})
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    XIRR: {formatPercent(holdingEval.holding.xirrPct)} p.a.
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+                  <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                    <span>
+                      {tax.taxLossCreditEur > 0 ? 'Steuer-Gutschrift' : 'Steuer bei Vollverkauf'}
+                    </span>
+                    <InfoTip
+                      title="Steuerwirkung eines Verkaufs"
+                      body={
+                        tax.taxLossCreditEur > 0
+                          ? 'Bei einem Buchverlust entsteht ein nutzbarer Verlusttopf (Aktien-Topf gegen Aktiengewinne; ETF/Sonstiger Topf gegen ETFs, Dividenden & Zinsen).'
+                          : 'Geschätzte Steuerlast bei sofortigem Komplettverkauf ohne Berücksichtigung des Sparer-Pauschbetrags oder bereits gezahlter Vorabpauschalen.'
+                      }
+                    />
+                  </div>
+                  {tax.taxLossCreditEur > 0 ? (
+                    <div className="font-bold text-emerald-400 mt-0.5">
+                      +{formatCurrency(tax.taxLossCreditEur, ccy, privacyMode, { decimals: 0 })}
+                    </div>
+                  ) : tax.estimatedTaxOnFullSaleEur > 0 ? (
+                    <div className="font-bold text-amber-400 mt-0.5">
+                      −{formatCurrency(tax.estimatedTaxOnFullSaleEur, ccy, privacyMode, { decimals: 0 })}
+                    </div>
+                  ) : (
+                    <div className="font-bold text-emerald-400 mt-0.5">0 € (steuerfrei)</div>
+                  )}
+                  <div className="text-[10px] text-slate-500">
+                    {holdingEval.isCrypto && tax.cryptoTaxFreeSharePct != null
+                      ? `${tax.cryptoTaxFreeSharePct.toFixed(0)} % steuerfrei (§ 23)`
+                      : `Eff. Steuersatz ${tax.effectiveTaxRatePct.toFixed(1)} %`}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+                  <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                    <span>Reinvestitions-Hürde</span>
+                    <InfoTip
+                      title="Steuerliche Reinvestitions-Hürde"
+                      body="Um wie viel Prozent ein neues Investment besser laufen (oder dieser Titel fallen) muss, damit sich der steuerpflichtige Wechsel überhaupt lohnt. Bei > 8–10 % Hürde ist „Steuer-Halten“ oft rationaler als Umschichten."
+                      formula="Hürde = (Steuer ÷ Marktwert) ÷ (1 − Steuer ÷ Marktwert)"
+                    />
+                  </div>
+                  <div
+                    className={`font-bold mt-0.5 ${
+                      tax.reinvestmentHurdlePct >= 8.5
+                        ? 'text-rose-400'
+                        : tax.reinvestmentHurdlePct >= 4
+                        ? 'text-amber-300'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    {tax.reinvestmentHurdlePct > 0.05
+                      ? `+${tax.reinvestmentHurdlePct.toFixed(1)} %`
+                      : '0,0 % (frei)'}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    Steuer-Abzug {tax.taxDragPctOfValue.toFixed(1)} % v. Wert
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+                  <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                    <span>Netto-Erlös</span>
+                    <InfoTip
+                      title="Frei verfügbarer Netto-Erlös"
+                      body="Geschätzter Auszahlungsbetrag nach Steuerabzug bei vollständigem Verkauf dieser Position heute."
+                    />
+                  </div>
+                  <div className="font-bold text-slate-100 mt-0.5">
+                    {formatCurrency(tax.netProceedsAfterTaxEur, ccy, privacyMode, { compact: true })}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {holdingEval.isCrypto && tax.cryptoNextUnlockDate
+                      ? `Frei ab ${formatShortDate(tax.cryptoNextUnlockDate)}`
+                      : `Brutto ${formatCurrency(holdingEval.holding.marketValue, ccy, privacyMode, {
+                          compact: true,
+                        })}`}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 1. 6-Pillar Score Breakdown */}
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
