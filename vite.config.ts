@@ -5,7 +5,12 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { mapExtraEtfPayload } from './src/domain/etfDataMapper';
-import { parseYahooChartPayload } from './src/domain/quoteMapper';
+import {
+  mapRangeToIngTimeRange,
+  parseIngChartPayload,
+  parseYahooChartPayload,
+  type QuoteRange,
+} from './src/domain/quoteMapper';
 
 /**
  * Dev-server-only middleware for:
@@ -74,44 +79,83 @@ function devLocalPortfolioPlugin(): Plugin {
       });
       server.middlewares.use('/api/quotes', async (req, res) => {
         const url = new URL(req.url || '/', 'http://localhost');
+        const isin = (url.searchParams.get('isin') || '').trim().toUpperCase();
         const ticker = (url.searchParams.get('ticker') || '').trim();
-        const rangeParam = (url.searchParams.get('range') || '1mo').trim();
-        const range = ['5d', '1mo', '3mo', '6mo'].includes(rangeParam) ? rangeParam : '1mo';
-        if (!/^[A-Za-z0-9._=^-]{1,20}$/.test(ticker)) {
+        const currency = (url.searchParams.get('currency') || 'EUR').trim().toUpperCase();
+        const rangeParam = (url.searchParams.get('range') || '1mo').trim() as QuoteRange;
+        const allowed: QuoteRange[] = ['5d', '1mo', '3mo', '6mo', '1y', '2y', '5y', 'max'];
+        const range: QuoteRange = allowed.includes(rangeParam) ? rangeParam : '1mo';
+
+        const validIsin = /^[A-Z]{2}[A-Z0-9]{10}$/.test(isin) ? isin : '';
+        const validTicker = /^[A-Za-z0-9._=^-]{1,20}$/.test(ticker) ? ticker : '';
+
+        if (!validIsin && !validTicker) {
           res.statusCode = 400;
           res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ error: 'Ungültiger Ticker' }));
+          res.end(JSON.stringify({ error: 'Ungültige ISIN / Ticker' }));
           return;
         }
-        const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
-        let lastStatus = 502;
-        for (const host of hosts) {
-          try {
-            const upstream = await fetch(
-              `https://${host}/v8/finance/chart/${encodeURIComponent(ticker)}?range=${range}&interval=1d`,
-              { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json, text/plain, */*' } }
-            );
-            lastStatus = upstream.status;
-            if (!upstream.ok) continue;
-            const raw = await upstream.json();
-            const mapped = parseYahooChartPayload(ticker, raw);
-            if (!mapped) {
-              res.statusCode = 404;
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ error: 'Keine Kursdaten', ticker }));
-              return;
+
+        // 1) ING-DiBa EUR historical chart
+        if (validIsin && currency === 'EUR') {
+          const ingRange = mapRangeToIngTimeRange(range);
+          const ingUrls = [
+            `https://component-api.wertpapiere.ing.de/api/v1/charts/shm/${encodeURIComponent(validIsin)}?timeRange=${ingRange}&exchangeId=2779&currencyId=814`,
+            `https://component-api.wertpapiere.ing.de/api/v1/charts/shm/${encodeURIComponent(validIsin)}?timeRange=${ingRange}&currencyId=814`,
+          ];
+          for (const ingUrl of ingUrls) {
+            try {
+              const upstream = await fetch(ingUrl, {
+                headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json, text/plain, */*' },
+              });
+              if (!upstream.ok) continue;
+              const raw = await upstream.json();
+              const mapped = parseIngChartPayload(validIsin, raw);
+              if (mapped && mapped.prices.length > 0) {
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify(mapped));
+                return;
+              }
+            } catch {
+              // try next
             }
-            res.statusCode = 200;
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.end(JSON.stringify(mapped));
-            return;
-          } catch {
-            // try next host
           }
         }
-        res.statusCode = 502;
+
+        // 2) Yahoo Finance v8 chart fallback
+        if (validTicker) {
+          const hosts = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'];
+          let lastStatus = 502;
+          for (const host of hosts) {
+            try {
+              const upstream = await fetch(
+                `https://${host}/v8/finance/chart/${encodeURIComponent(validTicker)}?range=${range}&interval=1d`,
+                { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json, text/plain, */*' } }
+              );
+              lastStatus = upstream.status;
+              if (!upstream.ok) continue;
+              const raw = await upstream.json();
+              const mapped = parseYahooChartPayload(validTicker, raw);
+              if (mapped && mapped.prices.length > 0) {
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ ...mapped, provider: 'yahoo' }));
+                return;
+              }
+            } catch {
+              // try next host
+            }
+          }
+          res.statusCode = 502;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: `Yahoo HTTP ${lastStatus}`, ticker: validTicker }));
+          return;
+        }
+
+        res.statusCode = 404;
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: `Yahoo HTTP ${lastStatus}`, ticker }));
+        res.end(JSON.stringify({ error: 'Keine historischen Kursdaten', isin: validIsin }));
       });
     },
   };

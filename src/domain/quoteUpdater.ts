@@ -1,14 +1,17 @@
 import type { HistoricalPrice, PortfolioClient, Security } from './types';
 import {
+  epochDayToIso,
   isoToEpochDay,
   lastWeekdayIso,
+  parseExtraEtfChartPayload,
   parseTradegatePayload,
   prevWeekdayIso,
   toLocalIsoDate,
+  type QuoteRange,
   type YahooQuoteResponse,
 } from './quoteMapper';
 
-export type QuoteSource = 'yahoo' | 'tradegate' | 'coingecko';
+export type QuoteSource = 'ing' | 'yahoo' | 'extraetf' | 'tradegate' | 'coingecko';
 
 export interface LiveQuoteOverlayEntry {
   securityUuid: string;
@@ -26,7 +29,13 @@ export interface LiveQuoteOverlay {
     totalTargets: number;
     updated: number;
     skipped: number;
-    sources: { yahoo: number; tradegate: number; coingecko: number };
+    sources: {
+      ing: number;
+      yahoo: number;
+      extraetf: number;
+      tradegate: number;
+      coingecko: number;
+    };
     skippedNames: string[];
   };
 }
@@ -53,8 +62,8 @@ const KNOWN_CRYPTO_TICKER_MAP: Record<string, string> = {
 };
 
 /**
- * Deterministic fingerprint for a loaded `.portfolio` file so cached overlays only apply
- * to the exact same file snapshot (uploading a newer Dropbox file cleanly resets stale overlays).
+ * Deterministic fingerprint for a loaded `.portfolio` / `.xml` file so cached overlays only apply
+ * to the exact same file snapshot (uploading a newer file cleanly resets stale overlays).
  */
 export function getPortfolioFingerprint(client: PortfolioClient, fileName: string): string {
   let maxEpoch = 0;
@@ -66,7 +75,7 @@ export function getPortfolioFingerprint(client: PortfolioClient, fileName: strin
 }
 
 /**
- * Pure merge of a `LiveQuoteOverlay` onto a base `ParsedPortfolio` without mutating the base object.
+ * Pure merge of a `LiveQuoteOverlay` onto a base `PortfolioClient` without mutating the base object.
  */
 export function applyLiveQuotesToPortfolio(
   client: PortfolioClient,
@@ -125,39 +134,91 @@ function getCoinGeckoId(s: Security): string | null {
 }
 
 /**
- * Guard against mismatched currencies, unadjusted stock splits, or wrong exchange tickers
- * corrupting portfolio valuation.
+ * Guard against mismatched currencies (e.g. GBp 100x off) or unadjusted stock splits.
+ * When checking a full historical series, compare the bar nearest to `lastFileEpoch` (the overlap point)
+ * so legitimate multi-year rallies (+200% over 2 years) are accepted while splits/wrong currencies are caught!
  */
-function isPricePlausible(newPrice: number, lastFilePrice: number | undefined, gapDays: number): boolean {
-  if (!Number.isFinite(newPrice) || newPrice <= 0) return false;
+function isSeriesPlausible(
+  bars: HistoricalPrice[],
+  lastFileEpoch: number,
+  lastFilePrice: number | undefined,
+  gapDays: number
+): boolean {
+  if (bars.length === 0) return false;
   if (!lastFilePrice || lastFilePrice <= 0) return true;
-  const ratio = newPrice / lastFilePrice;
-  // Allow wider moves when file is older (e.g. > 30 days) or for crypto
-  const minRatio = gapDays > 45 ? 0.15 : 0.35;
-  const maxRatio = gapDays > 45 ? 6.0 : 2.8;
+
+  // Find bar closest to lastFileEpoch
+  let closest = bars[0];
+  let bestDist = Math.abs(bars[0].epochDay - lastFileEpoch);
+  for (const b of bars) {
+    const d = Math.abs(b.epochDay - lastFileEpoch);
+    if (d < bestDist) {
+      bestDist = d;
+      closest = b;
+    }
+  }
+
+  const ratio = closest.close / lastFilePrice;
+  if (bestDist <= 10) {
+    // Same week -> should align closely (allows minor exchange/bid-ask spread or small dividend/currency drift)
+    return ratio >= 0.65 && ratio <= 1.5;
+  }
+  // Larger gap without overlapping bar (e.g. spot-only quote) -> allow wider move proportional to gap
+  const minRatio = gapDays > 180 ? 0.1 : gapDays > 45 ? 0.2 : 0.35;
+  const maxRatio = gapDays > 180 ? 10.0 : gapDays > 45 ? 5.0 : 2.8;
   return ratio >= minRatio && ratio <= maxRatio;
 }
 
-function pickYahooRange(gapDays: number): '5d' | '1mo' | '3mo' | '6mo' {
+function pickQuoteRange(gapDays: number): QuoteRange {
   if (gapDays <= 4) return '5d';
   if (gapDays <= 25) return '1mo';
   if (gapDays <= 80) return '3mo';
-  return '6mo';
+  if (gapDays <= 165) return '6mo';
+  if (gapDays <= 340) return '1y';
+  if (gapDays <= 700) return '2y';
+  if (gapDays <= 1750) return '5y';
+  return 'max';
 }
 
-async function fetchYahooQuote(
-  ticker: string,
-  range: '5d' | '1mo' | '3mo' | '6mo'
+async function fetchHistoricalViaProxy(
+  isin: string | null,
+  ticker: string | null,
+  currency: string,
+  range: QuoteRange
 ): Promise<YahooQuoteResponse | null> {
   try {
-    const resp = await fetch(
-      `/api/quotes?ticker=${encodeURIComponent(ticker)}&range=${range}`
-    );
+    const params = new URLSearchParams({ range, currency });
+    if (isin) params.set('isin', isin);
+    if (ticker) params.set('ticker', ticker);
+    const resp = await fetch(`/api/quotes?${params.toString()}`);
     const ct = resp.headers.get('content-type') || '';
     if (!resp.ok || !ct.includes('json')) return null;
     const data = (await resp.json()) as YahooQuoteResponse;
     if (!data || !Array.isArray(data.prices) || data.prices.length === 0) return null;
     return data;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchExtraEtfChart(
+  isin: string,
+  fromIso: string,
+  toIso: string
+): Promise<YahooQuoteResponse | null> {
+  try {
+    // Simple CORS GET (extraetf.com sends Access-Control-Allow-Origin: *; no custom headers -> no preflight)
+    const resp = await fetch(
+      `https://extraetf.com/api-v2/chart/?isin=${encodeURIComponent(
+        isin
+      )}&date_from=${encodeURIComponent(fromIso)}&date_to=${encodeURIComponent(toIso)}`,
+      { credentials: 'omit' }
+    );
+    if (!resp.ok) return null;
+    const ct = resp.headers.get('content-type') || '';
+    if (!ct.includes('json')) return null;
+    const raw = await resp.json();
+    return parseExtraEtfChartPayload(isin, raw);
   } catch {
     return null;
   }
@@ -179,7 +240,7 @@ async function fetchTradegateQuote(isin: string) {
 }
 
 async function fetchCoinGeckoQuotes(
-  targets: Array<{ security: Security; coinId: string; gapDays: number }>,
+  targets: Array<{ security: Security; coinId: string; lastFileEpoch: number; gapDays: number }>,
   todayIso: string
 ): Promise<Map<string, LiveQuoteOverlayEntry>> {
   const result = new Map<string, LiveQuoteOverlayEntry>();
@@ -210,13 +271,13 @@ async function fetchCoinGeckoQuotes(
   const todayEpoch = isoToEpochDay(todayIso);
   const now = Date.now();
 
-  for (const { security, coinId, gapDays } of targets) {
+  for (const { security, coinId, lastFileEpoch, gapDays } of targets) {
     const vs = security.currencyCode.toLowerCase();
     const barsByDay = new Map<number, HistoricalPrice>();
 
-    // 2) Fill missing daily bars if the file is older than 1 day
+    // 2) Fill missing daily bars (up to 365 days on CoinGecko free tier)
     if (gapDays > 1) {
-      const days = Math.min(90, Math.max(7, gapDays + 2));
+      const days = Math.min(365, Math.max(7, gapDays + 2));
       try {
         const histResp = await fetch(
           `https://api.coingecko.com/api/v3/coins/${encodeURIComponent(
@@ -235,7 +296,9 @@ async function fetchCoinGeckoQuotes(
                 '0'
               )}-${String(dt.getUTCDate()).padStart(2, '0')}`;
               const ep = isoToEpochDay(iso);
-              barsByDay.set(ep, { epochDay: ep, date: iso, close: price });
+              if (ep >= lastFileEpoch) {
+                barsByDay.set(ep, { epochDay: ep, date: iso, close: price });
+              }
             }
           }
         }
@@ -254,7 +317,7 @@ async function fetchCoinGeckoQuotes(
 
     const latest = bars[bars.length - 1];
     const lastFilePrice = security.latest?.close ?? security.prices[security.prices.length - 1]?.close;
-    if (!isPricePlausible(latest.close, lastFilePrice, Math.max(gapDays, 60))) continue;
+    if (!isSeriesPlausible(bars, lastFileEpoch, lastFilePrice, Math.max(gapDays, 180))) continue;
 
     result.set(security.uuid, {
       securityUuid: security.uuid,
@@ -275,8 +338,8 @@ export interface QuoteUpdateProgress {
 }
 
 /**
- * Fetch live & missing historical quotes for all open holdings in `client`.
- * Privacy-preserving: sends ONLY public tickers, ISINs, or CoinGecko IDs (never balances/shares).
+ * Fetch live & complete missing historical daily closes for all open holdings in `client`.
+ * Privacy-preserving: sends ONLY public ISINs, tickers, or CoinGecko IDs (never balances/shares).
  */
 export async function fetchLiveQuotesForPortfolio(
   client: PortfolioClient,
@@ -293,7 +356,7 @@ export async function fetchLiveQuotesForPortfolio(
   const prevTradeDayEpoch = isoToEpochDay(prevTradeDayIso);
 
   const entries: Record<string, LiveQuoteOverlayEntry> = {};
-  const sources = { yahoo: 0, tradegate: 0, coingecko: 0 };
+  const sources = { ing: 0, yahoo: 0, extraetf: 0, tradegate: 0, coingecko: 0 };
   const skippedNames: string[] = [];
 
   let done = 0;
@@ -301,7 +364,12 @@ export async function fetchLiveQuotesForPortfolio(
   onProgress?.({ done: 0, total });
 
   // Split crypto vs equities/ETFs
-  const cryptoTargets: Array<{ security: Security; coinId: string; gapDays: number }> = [];
+  const cryptoTargets: Array<{
+    security: Security;
+    coinId: string;
+    lastFileEpoch: number;
+    gapDays: number;
+  }> = [];
   const equityTargets: Array<{ security: Security; lastFileEpoch: number; gapDays: number }> = [];
 
   for (const s of targets) {
@@ -310,13 +378,13 @@ export async function fetchLiveQuotesForPortfolio(
     const gapDays = Math.max(1, todayEpoch - lastFileEpoch);
     const coinId = getCoinGeckoId(s);
     if (coinId) {
-      cryptoTargets.push({ security: s, coinId, gapDays });
+      cryptoTargets.push({ security: s, coinId, lastFileEpoch, gapDays });
     } else {
       equityTargets.push({ security: s, lastFileEpoch, gapDays });
     }
   }
 
-  // 1) Fetch crypto via CoinGecko directly from browser
+  // 1) Fetch crypto via CoinGecko directly from browser (up to 365 days history + spot)
   if (cryptoTargets.length > 0) {
     const cgMap = await fetchCoinGeckoQuotes(cryptoTargets, todayIso);
     for (const { security } of cryptoTargets) {
@@ -332,11 +400,11 @@ export async function fetchLiveQuotesForPortfolio(
     }
   }
 
-  // Lazy FX rate cache (USD -> EUR via Yahoo EURUSD=X) in case any ticker is quoted in USD
+  // Lazy FX rate cache (USD -> EUR via /api/quotes EURUSD=X) in case any Yahoo ticker is quoted in USD
   let eurPerUsdPromise: Promise<number | null> | null = null;
   const getEurPerUsd = (): Promise<number | null> => {
     if (!eurPerUsdPromise) {
-      eurPerUsdPromise = fetchYahooQuote('EURUSD=X', '5d').then((q) =>
+      eurPerUsdPromise = fetchHistoricalViaProxy(null, 'EURUSD=X', 'USD', '5d').then((q) =>
         q && q.regularMarketPrice > 0.5 && q.regularMarketPrice < 2.0
           ? 1 / q.regularMarketPrice
           : null
@@ -345,8 +413,6 @@ export async function fetchLiveQuotesForPortfolio(
     return eurPerUsdPromise;
   };
 
-  // Track if Yahoo /api/quotes is available at all; if the first batch gets zero Yahoo hits
-  // (e.g. offline/rate-limited Function), we still smoothly resolve via Tradegate BSX!
   const fetchOneEquity = async (
     s: Security,
     lastFileEpoch: number,
@@ -355,115 +421,146 @@ export async function fetchLiveQuotesForPortfolio(
     const lastFilePrice = s.latest?.close ?? s.prices[s.prices.length - 1]?.close;
     const isin = s.isin?.trim().toUpperCase();
     const validIsin = isin && /^[A-Z]{2}[A-Z0-9]{10}$/.test(isin) ? isin : null;
-    const ticker = s.tickerSymbol?.trim();
+    const ticker = s.tickerSymbol?.trim() || null;
     const secCcy = s.currencyCode.toUpperCase();
     const now = Date.now();
 
-    let yahooBars: HistoricalPrice[] = [];
-    let yahooLatest: HistoricalPrice | null = null;
+    if (s.feed === 'MANUAL') {
+      skippedNames.push(s.name);
+      return;
+    }
 
-    // 2a) Try Yahoo Finance via /api/quotes for full missing daily closes + live quote
-    if (ticker && s.feed !== 'MANUAL') {
-      const yq = await fetchYahooQuote(ticker, pickYahooRange(gapDays));
-      if (yq) {
+    let histBars: HistoricalPrice[] = [];
+    let histLatest: HistoricalPrice | null = null;
+    let histSource: QuoteSource | null = null;
+
+    // 2a) Try /api/quotes (ING-DiBa EUR full history -> Yahoo Finance full multi-year history)
+    if (validIsin || ticker) {
+      const q = await fetchHistoricalViaProxy(validIsin, ticker, secCcy, pickQuoteRange(gapDays));
+      if (q) {
         let fxMultiplier = 1;
-        let currencyOk = yq.currency === secCcy;
-        if (!currencyOk && yq.currency === 'USD' && secCcy === 'EUR') {
+        let currencyOk = q.currency === secCcy;
+        if (!currencyOk && q.currency === 'USD' && secCcy === 'EUR') {
           const fx = await getEurPerUsd();
           if (fx) {
             fxMultiplier = fx;
             currencyOk = true;
           }
         }
-        // Yahoo sometimes reports GBp (pence) for London stocks
-        if (!currencyOk && yq.currency === 'GBP' && secCcy === 'GBX') {
+        if (!currencyOk && q.currency === 'GBP' && secCcy === 'GBX') {
           fxMultiplier = 100;
           currencyOk = true;
         }
 
         if (currencyOk) {
-          const convertedPrice = yq.regularMarketPrice * fxMultiplier;
-          if (isPricePlausible(convertedPrice, lastFilePrice, gapDays)) {
-            yahooBars = yq.prices
-              .map((b) => ({
-                epochDay: isoToEpochDay(b.date),
-                date: b.date,
-                close: b.close * fxMultiplier,
-              }))
-              .filter((b) => b.epochDay >= lastFileEpoch);
-
-            const regEpoch = isoToEpochDay(yq.regularMarketDate);
-            yahooLatest = {
+          const allBars: HistoricalPrice[] = q.prices.map((b) => ({
+            epochDay: isoToEpochDay(b.date),
+            date: b.date,
+            close: b.close * fxMultiplier,
+          }));
+          if (isSeriesPlausible(allBars, lastFileEpoch, lastFilePrice, gapDays)) {
+            histBars = allBars.filter((b) => b.epochDay >= lastFileEpoch);
+            const regEpoch = isoToEpochDay(q.regularMarketDate);
+            histLatest = {
               epochDay: regEpoch,
-              date: yq.regularMarketDate,
-              close: convertedPrice,
+              date: q.regularMarketDate,
+              close: q.regularMarketPrice * fxMultiplier,
             };
-            if (!yahooBars.some((b) => b.epochDay === regEpoch)) {
-              yahooBars.push(yahooLatest);
+            if (!histBars.some((b) => b.epochDay === regEpoch)) {
+              histBars.push(histLatest);
             }
+            histSource = q.provider === 'ing' ? 'ing' : 'yahoo';
           }
         }
       }
     }
 
-    // 2b) Try Tradegate BSX directly in browser (Access-Control-Allow-Origin: *) for EUR ISINs
-    // whenever Yahoo didn't succeed OR Yahoo is older than the latest trading weekday.
+    // 2b) Direct browser fallback for ETFs: extraETF historical chart API (CORS `*`, multi-year daily EUR bars!)
+    if (histBars.length === 0 && validIsin && secCcy === 'EUR') {
+      const fromIso = epochDayToIso(Math.max(lastFileEpoch - 5, todayEpoch - 3650));
+      const xq = await fetchExtraEtfChart(validIsin, fromIso, todayIso);
+      if (xq && xq.currency === secCcy) {
+        const allBars: HistoricalPrice[] = xq.prices.map((b) => ({
+          epochDay: isoToEpochDay(b.date),
+          date: b.date,
+          close: b.close,
+        }));
+        if (isSeriesPlausible(allBars, lastFileEpoch, lastFilePrice, gapDays)) {
+          histBars = allBars.filter((b) => b.epochDay >= lastFileEpoch);
+          if (histBars.length > 0) {
+            histLatest = histBars[histBars.length - 1];
+            histSource = 'extraetf';
+          }
+        }
+      }
+    }
+
+    // 2c) Supplement with direct browser Tradegate BSX for today's freshest EUR quote (or spot fallback)
     const needTradegate =
       secCcy === 'EUR' &&
       Boolean(validIsin) &&
-      s.feed !== 'MANUAL' &&
-      (!yahooLatest || yahooLatest.epochDay < tradeDayEpoch);
+      (!histLatest || histLatest.epochDay < tradeDayEpoch);
 
     if (needTradegate && validIsin) {
       const tg = await fetchTradegateQuote(validIsin);
-      if (tg && isPricePlausible(tg.last, lastFilePrice, gapDays)) {
-        const mergedByDay = new Map<number, HistoricalPrice>();
-        for (const b of yahooBars) mergedByDay.set(b.epochDay, b);
-
-        // Add Tradegate previous close if newer than the file and not already provided by Yahoo
-        if (
-          tg.previousClose &&
-          prevTradeDayEpoch > lastFileEpoch &&
-          !mergedByDay.has(prevTradeDayEpoch) &&
-          isPricePlausible(tg.previousClose, lastFilePrice, gapDays)
-        ) {
-          mergedByDay.set(prevTradeDayEpoch, {
-            epochDay: prevTradeDayEpoch,
-            date: prevTradeDayIso,
-            close: tg.previousClose,
-          });
-        }
-
+      if (tg) {
         const tgLatest: HistoricalPrice = {
           epochDay: tradeDayEpoch,
           date: tradeDayIso,
           close: tg.last,
         };
-        mergedByDay.set(tradeDayEpoch, tgLatest);
+        const refPrice = histLatest?.close ?? lastFilePrice;
+        const refEpoch = histLatest?.epochDay ?? lastFileEpoch;
+        const refGap = Math.max(1, tradeDayEpoch - refEpoch);
 
-        const bars = Array.from(mergedByDay.values()).sort((a, b) => a.epochDay - b.epochDay);
-        entries[s.uuid] = {
-          securityUuid: s.uuid,
-          prices: bars,
-          latest: tgLatest,
-          source: yahooBars.length > 0 ? 'yahoo' : 'tradegate',
-          fetchedAt: now,
-        };
-        if (yahooBars.length > 0) sources.yahoo++;
-        else sources.tradegate++;
-        return;
+        if (isSeriesPlausible([tgLatest], refEpoch, refPrice, refGap)) {
+          const mergedByDay = new Map<number, HistoricalPrice>();
+          for (const b of histBars) mergedByDay.set(b.epochDay, b);
+
+          if (
+            tg.previousClose &&
+            prevTradeDayEpoch > lastFileEpoch &&
+            !mergedByDay.has(prevTradeDayEpoch) &&
+            isSeriesPlausible(
+              [{ epochDay: prevTradeDayEpoch, date: prevTradeDayIso, close: tg.previousClose }],
+              refEpoch,
+              refPrice,
+              refGap
+            )
+          ) {
+            mergedByDay.set(prevTradeDayEpoch, {
+              epochDay: prevTradeDayEpoch,
+              date: prevTradeDayIso,
+              close: tg.previousClose,
+            });
+          }
+
+          mergedByDay.set(tradeDayEpoch, tgLatest);
+          const bars = Array.from(mergedByDay.values()).sort((a, b) => a.epochDay - b.epochDay);
+          const src: QuoteSource = histSource ?? 'tradegate';
+
+          entries[s.uuid] = {
+            securityUuid: s.uuid,
+            prices: bars,
+            latest: tgLatest,
+            source: src,
+            fetchedAt: now,
+          };
+          sources[src]++;
+          return;
+        }
       }
     }
 
-    if (yahooLatest && yahooBars.length > 0) {
+    if (histLatest && histBars.length > 0 && histSource) {
       entries[s.uuid] = {
         securityUuid: s.uuid,
-        prices: yahooBars.sort((a, b) => a.epochDay - b.epochDay),
-        latest: yahooLatest,
-        source: 'yahoo',
+        prices: histBars.sort((a, b) => a.epochDay - b.epochDay),
+        latest: histLatest,
+        source: histSource,
         fetchedAt: now,
       };
-      sources.yahoo++;
+      sources[histSource]++;
       return;
     }
 

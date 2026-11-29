@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   isoToEpochDay,
   lastWeekdayIso,
+  parseExtraEtfChartPayload,
   parseFlexibleNumber,
+  parseIngChartPayload,
   parseTradegatePayload,
   parseYahooChartPayload,
   prevWeekdayIso,
@@ -76,6 +78,42 @@ describe('quoteMapper & quoteUpdater', () => {
     expect(mapped!.prices.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('parses ING-DiBa EUR historical chart payload with accurate Europe/Berlin dates', () => {
+    const mapped = parseIngChartPayload('DE0008404005', {
+      instruments: [
+        {
+          isin: 'DE0008404005',
+          data: [
+            [1701039600000, 231.1], // 2023-11-27 00:00 CET
+            [1795734000000, 464.4], // 2026-11-27 00:00 CET
+          ],
+        },
+      ],
+    });
+    expect(mapped).not.toBeNull();
+    expect(mapped!.provider).toBe('ing');
+    expect(mapped!.currency).toBe('EUR');
+    expect(mapped!.prices[0]).toEqual({ date: '2023-11-27', close: 231.1 });
+    expect(mapped!.prices[1]).toEqual({ date: '2026-11-27', close: 464.4 });
+    expect(mapped!.regularMarketDate).toBe('2026-11-27');
+  });
+
+  it('parses extraETF historical chart payload', () => {
+    const mapped = parseExtraEtfChartPayload('IE00BKM4GZ66', {
+      results: {
+        currency: 'EUR',
+        price: [
+          { date: '2025-01-01', value: 32.74 },
+          { date: '2026-11-27', value: 43.5 },
+        ],
+      },
+    });
+    expect(mapped).not.toBeNull();
+    expect(mapped!.provider).toBe('extraetf');
+    expect(mapped!.prices.length).toBe(2);
+    expect(mapped!.regularMarketPrice).toBeCloseTo(43.5, 4);
+  });
+
   it('merges live quote overlay without mutating base portfolio', () => {
     const base: PortfolioClient = {
       version: 70,
@@ -122,7 +160,7 @@ describe('quoteMapper & quoteUpdater', () => {
         totalTargets: 1,
         updated: 1,
         skipped: 0,
-        sources: { yahoo: 0, tradegate: 1, coingecko: 0 },
+        sources: { ing: 0, yahoo: 0, extraetf: 0, tradegate: 1, coingecko: 0 },
         skippedNames: [],
       },
     };

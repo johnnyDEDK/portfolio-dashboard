@@ -1,3 +1,5 @@
+export type QuoteRange = '5d' | '1mo' | '3mo' | '6mo' | '1y' | '2y' | '5y' | 'max';
+
 export interface MappedQuoteBar {
   date: string; // YYYY-MM-DD
   close: number;
@@ -10,6 +12,7 @@ export interface YahooQuoteResponse {
   regularMarketDate: string; // YYYY-MM-DD
   previousClose?: number;
   prices: MappedQuoteBar[];
+  provider?: 'ing' | 'yahoo' | 'extraetf';
 }
 
 export interface TradegateQuoteResponse {
@@ -185,5 +188,118 @@ export function parseTradegatePayload(isin: string, raw: any): TradegateQuoteRes
     last,
     previousClose,
     deltaPct,
+  };
+}
+
+const BERLIN_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Berlin',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function mapRangeToIngTimeRange(range: QuoteRange): string {
+  switch (range) {
+    case '5d':
+      return 'OneWeek';
+    case '1mo':
+      return 'OneMonth';
+    case '3mo':
+      return 'ThreeMonths';
+    case '6mo':
+      return 'SixMonths';
+    case '1y':
+      return 'OneYear';
+    case '2y':
+      return 'ThreeYears';
+    case '5y':
+      return 'FiveYears';
+    case 'max':
+      return 'Maximum';
+  }
+}
+
+/**
+ * Parse ING-DiBa Germany historical chart JSON
+ * (`https://component-api.wertpapiere.ing.de/api/v1/charts/shm/<ISIN>?timeRange=...&exchangeId=2779&currencyId=814`)
+ * into normalized daily close bars in EUR.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function parseIngChartPayload(isin: string, raw: any): YahooQuoteResponse | null {
+  const inst = raw?.instruments?.[0];
+  if (!inst || !Array.isArray(inst.data) || inst.data.length === 0) return null;
+
+  const byDate = new Map<string, number>();
+  for (const row of inst.data) {
+    if (!Array.isArray(row) || row.length < 2) continue;
+    const tsMs = Number(row[0]);
+    const price = Number(row[1]);
+    if (!Number.isFinite(tsMs) || !Number.isFinite(price) || price <= 0) continue;
+    const iso = BERLIN_DATE_FMT.format(new Date(tsMs));
+    byDate.set(iso, price);
+  }
+
+  const prices: MappedQuoteBar[] = Array.from(byDate.entries())
+    .map(([date, close]) => ({ date, close }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  if (prices.length === 0) return null;
+  const last = prices[prices.length - 1];
+  const prev = prices.length >= 2 ? prices[prices.length - 2] : undefined;
+
+  return {
+    ticker: isin.toUpperCase(),
+    currency: 'EUR',
+    regularMarketPrice: last.close,
+    regularMarketDate: last.date,
+    previousClose: prev?.close,
+    prices,
+    provider: 'ing',
+  };
+}
+
+/**
+ * Parse extraETF historical chart JSON
+ * (`https://extraetf.com/api-v2/chart/?isin=<ISIN>&date_from=...&date_to=...`)
+ * into normalized daily close bars (works directly in the browser via CORS `*` for ETFs).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function parseExtraEtfChartPayload(isin: string, raw: any): YahooQuoteResponse | null {
+  const res = raw?.results;
+  if (!res || typeof res !== 'object') return null;
+
+  const series: Array<{ date?: string; value?: number }> =
+    Array.isArray(res.price) && res.price.length > 0
+      ? res.price
+      : Array.isArray(res.nav) && res.nav.length > 0
+      ? res.nav
+      : [];
+  if (series.length === 0) return null;
+
+  const byDate = new Map<string, number>();
+  for (const pt of series) {
+    const date = typeof pt.date === 'string' ? pt.date.slice(0, 10) : '';
+    const val = Number(pt.value);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(val) || val <= 0) continue;
+    byDate.set(date, val);
+  }
+
+  const prices: MappedQuoteBar[] = Array.from(byDate.entries())
+    .map(([date, close]) => ({ date, close }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  if (prices.length === 0) return null;
+  const last = prices[prices.length - 1];
+  const prev = prices.length >= 2 ? prices[prices.length - 2] : undefined;
+  const currency = typeof res.currency === 'string' && res.currency ? res.currency.toUpperCase() : 'EUR';
+
+  return {
+    ticker: isin.toUpperCase(),
+    currency,
+    regularMarketPrice: last.close,
+    regularMarketDate: last.date,
+    previousClose: prev?.close,
+    prices,
+    provider: 'extraetf',
   };
 }

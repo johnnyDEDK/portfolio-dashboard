@@ -427,8 +427,14 @@ export function App() {
                   <span className="text-emerald-300/60 hidden sm:inline">
                     (
                     {[
+                      quoteOverlay.stats.sources.ing > 0
+                        ? `${quoteOverlay.stats.sources.ing} ING`
+                        : null,
                       quoteOverlay.stats.sources.yahoo > 0
                         ? `${quoteOverlay.stats.sources.yahoo} Yahoo`
+                        : null,
+                      quoteOverlay.stats.sources.extraetf > 0
+                        ? `${quoteOverlay.stats.sources.extraetf} extraETF`
                         : null,
                       quoteOverlay.stats.sources.tradegate > 0
                         ? `${quoteOverlay.stats.sources.tradegate} Tradegate`
