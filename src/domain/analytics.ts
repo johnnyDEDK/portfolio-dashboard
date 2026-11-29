@@ -631,17 +631,18 @@ function computeTopHoldingsCorrelation(
     return { labels, shortLabels, matrix: [], avgPairwiseCorrelation: null };
   }
 
-  // Build aligned weekday return series over last 365 days
-  const startDay = asOfEpochDay - 365;
-  const weekdays: number[] = [];
-  for (let d = startDay; d <= asOfEpochDay; d++) {
-    if (isWeekday(d)) weekdays.push(d);
+  // Build aligned weekly (7-calendar-day) log-return series over up to 2Y (104 weeks)
+  // Using weekly returns eliminates cross-exchange daily close-time lag (US 22:00 vs Xetra 17:30)
+  // and weekend/holiday forward-fill zeros!
+  const anchors: number[] = [];
+  for (let w = 104; w >= 0; w--) {
+    anchors.push(asOfEpochDay - w * 7);
   }
 
-  const returnSeries: number[][] = candidates.map((h) => {
+  const returnSeries: Array<Array<number | null>> = candidates.map((h) => {
     const prices = h.security.prices;
-    const raw = weekdays.map((d) => getPriceOnOrBefore(prices, d));
-    // Sanitize isolated 1-day quote glitches (e.g. split ticks that immediately revert)
+    const raw = anchors.map((d) => getPriceOnOrBefore(prices, d));
+    // Sanitize isolated 1-point quote glitches
     for (let i = 1; i < raw.length - 1; i++) {
       const prev = raw[i - 1];
       const cur = raw[i];
@@ -653,9 +654,15 @@ function computeTopHoldingsCorrelation(
         }
       }
     }
-    const rets: number[] = [];
+    const rets: Array<number | null> = [];
+    const firstPriceDay = prices[0]?.epochDay ?? asOfEpochDay;
     for (let i = 1; i < raw.length; i++) {
-      rets.push(raw[i - 1] > 0 && raw[i] > 0 ? raw[i] / raw[i - 1] - 1 : 0);
+      if (anchors[i - 1] < firstPriceDay || raw[i - 1] <= 0 || raw[i] <= 0) {
+        rets.push(null);
+      } else {
+        const lr = Math.log(raw[i] / raw[i - 1]);
+        rets.push(Number.isFinite(lr) && Math.abs(lr) < 0.8 ? lr : null);
+      }
     }
     return rets;
   });
@@ -669,7 +676,17 @@ function computeTopHoldingsCorrelation(
   for (let i = 0; i < n; i++) {
     matrix[i][i] = 1;
     for (let j = i + 1; j < n; j++) {
-      const corr = pearsonCorrelation(returnSeries[i], returnSeries[j]);
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let k = 0; k < returnSeries[i].length; k++) {
+        const a = returnSeries[i][k];
+        const b = returnSeries[j][k];
+        if (a != null && b != null) {
+          xs.push(a);
+          ys.push(b);
+        }
+      }
+      const corr = xs.length >= 20 ? pearsonCorrelation(xs, ys) : null;
       matrix[i][j] = corr;
       matrix[j][i] = corr;
       if (corr != null) {
@@ -801,10 +818,12 @@ export function runMonteCarloProjection(params: {
     simulations = 400,
   } = params;
 
-  const mu = expectedAnnualReturnPct / 100;
+  // expectedAnnualReturnPct is seeded from geometric CAGR (median compound return), which already
+  // incorporates -0.5 * sigma^2 volatility drag — use log(1 + mu) * dt so P50 matches the target CAGR!
+  const mu = Math.max(-0.95, expectedAnnualReturnPct / 100);
   const sigma = Math.max(0.01, annualVolatilityPct / 100);
   const dt = 1 / 12;
-  const drift = (mu - 0.5 * sigma * sigma) * dt;
+  const drift = Math.log(1 + mu) * dt;
   const volStep = sigma * Math.sqrt(dt);
 
   // Deterministic PRNG so slider changes are smooth and repeatable

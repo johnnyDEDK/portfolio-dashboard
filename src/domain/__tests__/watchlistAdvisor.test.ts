@@ -212,13 +212,28 @@ describe('Watchlist Investment Research Advisor', () => {
 
       const nvda = evals.find((e) => e.security.isin === 'US67066G1040')!;
       const bayer = evals.find((e) => e.security.isin === 'DE000BAY0017')!;
+      const amzn = evals.find((e) => e.security.isin === 'US0231351067')!;
       expect(nvda.compositeScore).toBeGreaterThan(bayer.compositeScore + 15);
       expect(nvda.recommendation === 'STRONG_BUY' || nvda.recommendation === 'BUY').toBe(true);
       expect(nvda.ruleOf40).toBeCloseTo(134.4, 0);
+      // Audited fix: Amazon weekly correlation to tech-heavy portfolio must be realistic (> 0.35, not bogus 0.06!)
+      expect(amzn.portfolioFit.portfolioCorrelation).not.toBeNull();
+      expect(amzn.portfolioFit.portfolioCorrelation!).toBeGreaterThan(0.35);
       // Bayer imminent earnings warning triggers!
       expect(bayer.daysToEarnings).toBeGreaterThanOrEqual(2);
       expect(bayer.daysToEarnings).toBeLessThanOrEqual(4);
       expect(bayer.bearPoints.some((p) => p.includes('Quartalszahlen'))).toBe(true);
+
+      // Audited fix: Stock-Picking Scorecard preserves positive alpha on closed winners (e.g. ASML/NVIDIA)
+      const audit = snap.getProAudit();
+      const closedWinners = audit.sleeves.evaluatedStockPicks.filter(
+        (p) => !p.isOpen && p.alphaPaPct > 5 && p.activeEuroDiff > 100
+      );
+      expect(closedWinners.length).toBeGreaterThan(3);
+      // Closed ETFs should not pollute single-stock picking audit
+      expect(
+        audit.sleeves.evaluatedStockPicks.some((p) => p.name.toUpperCase().includes('XTR.'))
+      ).toBe(false);
 
       console.log(
         '[Watchlist Advisor Verified]',
@@ -232,6 +247,13 @@ describe('Watchlist Investment Research Advisor', () => {
           overlapPct: e.portfolioFit.totalExistingExposurePct.toFixed(1) + '%',
         }))
       );
+      console.log('[Stock-Picking Scorecard Post-Audit]', {
+        evaluated: audit.sleeves.evaluatedStockPicks.length,
+        hitRatePct: audit.sleeves.stockPickingHitRatePct?.toFixed(1),
+        avgAlphaPa: audit.sleeves.stockPickingAvgAlphaPaPct?.toFixed(2),
+        weightedAlphaPa: audit.sleeves.stockPickingWeightedAlphaPaPct?.toFixed(2),
+        totalActiveEur: Math.round(audit.sleeves.stockPickingTotalActiveEuroDiff),
+      });
     }
   );
 });

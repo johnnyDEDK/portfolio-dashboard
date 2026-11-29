@@ -472,6 +472,9 @@ export interface PortfolioSnapshot {
   allocations: TaxonomyAllocation[];
   benchmarkCandidates: BenchmarkCandidate[];
   getPerformance: (range: TimeRangeKey) => PerformanceSummary;
+  getDailyTtwrorIndex: (
+    range: TimeRangeKey
+  ) => Array<{ epochDay: number; date: string; ttwrorIndex: number }>;
   compareBenchmarks: (range: TimeRangeKey, benchmarkIds: string[]) => BenchmarkComparisonResult;
   getDeepAnalytics: () => DeepAnalytics;
   getProAudit: () => ProAuditReport;

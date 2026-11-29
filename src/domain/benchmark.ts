@@ -410,8 +410,18 @@ function simulateBenchmark(params: {
 
     // Money-weighted what-if simulation: apply portfolio's external cashflows into this ETF
     if (Math.abs(d.externalFlow) > 0.001) {
-      simShares += d.externalFlow / price;
-      xirrFlows.push({ day: d.epochDay, amount: -d.externalFlow });
+      if (d.externalFlow > 0) {
+        simShares += d.externalFlow / price;
+        xirrFlows.push({ day: d.epochDay, amount: -d.externalFlow });
+      } else {
+        // On net withdrawal, cap liquidation at currently held benchmark shares (cannot go short)
+        const maxWithdraw = simShares * price;
+        const actualWithdraw = Math.min(maxWithdraw, Math.abs(d.externalFlow));
+        simShares = Math.max(0, simShares - actualWithdraw / price);
+        if (actualWithdraw > 0.001) {
+          xirrFlows.push({ day: d.epochDay, amount: actualWithdraw });
+        }
+      }
     }
     wealthByIdx[i] = simShares * price;
   }
@@ -421,7 +431,18 @@ function simulateBenchmark(params: {
   const spanDays = Math.max(1, slice[slice.length - 1].epochDay - slice[firstValidIdx].epochDay);
   const ttwrorAnnualizedPct = annualizeReturn(ttwrorPct, spanDays);
 
-  const hypotheticalEndValue = simShares * lastPrice;
+  // Align portfolio TTWROR to the exact same [firstValidIdx..end] window for apples-to-apples alpha
+  let alignedPortfolioTtwrorPct = portfolioMetrics.ttwrorPct;
+  if (firstValidIdx > 0) {
+    let portIdx = 1.0;
+    for (let i = firstValidIdx; i < slice.length; i++) {
+      const r = portDailyReturnsByIdx[i] ?? 0;
+      if (Number.isFinite(r) && r > -0.99 && r < 5) portIdx *= 1 + r;
+    }
+    alignedPortfolioTtwrorPct = (portIdx - 1) * 100;
+  }
+
+  const hypotheticalEndValue = Math.max(0, simShares * lastPrice);
   if (hypotheticalEndValue > 0.01) {
     xirrFlows.push({ day: slice[slice.length - 1].epochDay, amount: hypotheticalEndValue });
   }
@@ -444,7 +465,7 @@ function simulateBenchmark(params: {
       ttwrorPct,
       ttwrorAnnualizedPct,
       xirrPct,
-      alphaTtwrorPct: portfolioMetrics.ttwrorPct - ttwrorPct,
+      alphaTtwrorPct: alignedPortfolioTtwrorPct - ttwrorPct,
       alphaXirrPct:
         portfolioMetrics.xirrPct != null && xirrPct != null
           ? portfolioMetrics.xirrPct - xirrPct

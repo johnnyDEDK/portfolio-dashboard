@@ -286,6 +286,17 @@ export function computeProAudit(
 function detectSleeve(holding: SecurityHolding): SleeveKey {
   const lt = classifySecurityLookThrough(holding);
   if ((lt.assetClass.Krypto ?? 0) >= 0.5) return 'crypto';
+  const upper = holding.security.name.toUpperCase();
+  // Catch ETFs / mutual funds (especially legacy closed funds) that shouldn't enter single-stock picking audits
+  if (
+    /\b(ETF|UCITS|MSCI|FTSE|STOXX|XTR\.|X\(IE\)|LYX\.|ISHARES|VANGUARD|AMUNDI|SPDR|INVESCO|FONDS|FUND|CORP\.?BD|1C|1D)\b/.test(
+      upper
+    ) ||
+    upper.startsWith('DWS ') ||
+    upper.startsWith('VONTOBEL-')
+  ) {
+    return 'etfs';
+  }
   if ((lt.assetClass.Einzelaktien ?? 0) >= 0.5) return 'stocks';
   return 'etfs';
 }
@@ -418,7 +429,7 @@ function computeSleeveComparison(
         if (idx > peak) peak = idx;
         const dd = peak > 0 ? (idx - peak) / peak : 0;
         if (dd < maxDD) maxDD = dd;
-        if (isWeekday(day)) weekdayReturns.push(r);
+        if (key === 'crypto' || isWeekday(day)) weekdayReturns.push(r);
       }
     }
 
@@ -446,7 +457,7 @@ function computeSleeveComparison(
       ttwrorPct,
       ttwrorPaPct,
       xirrPct,
-      volatilityPct: computeStdDevAnnualized(weekdayReturns),
+      volatilityPct: computeStdDevAnnualized(weekdayReturns, key === 'crypto' ? 365 : 252),
       maxDrawdownPct: maxDD * 100,
       openCount: openInSleeve.length,
       closedCount: closedInSleeve.length,
@@ -484,10 +495,15 @@ function computeSleeveComparison(
     const holdingDays = endDay - startDay;
     if (holdingDays < 90) continue;
 
-    // Replay the exact same buy/sell cashflows into the benchmark World ETF
+    // Replay exact proportional buy/sell timing into the accumulating benchmark World ETF:
+    // - On BUY: invest the same EUR amount into benchmark shares
+    // - On SELL: liquidate the EXACT SAME FRACTION of benchmark shares as stock shares sold
+    //   (prevents closed winners from clamping simShares to 0 and wiping out positive alpha!)
+    // - On DIVIDEND: do NOT gift stock dividends to the accumulating ETF (its NAV already reinvests its own dividends)
     let simShares = 0;
+    let stockSharesHeld = 0;
     let totalInflows = 0;
-    let totalOutflows = 0;
+    let benchOutflows = 0;
     const benchFlows: Array<{ day: number; amount: number }> = [];
     for (const tx of txs) {
       const d = isoToEpochDay(tx.date);
@@ -496,15 +512,20 @@ function computeSleeveComparison(
       if (bp <= 0) continue;
       if (tx.type === 'PURCHASE' || tx.type === 'INBOUND_DELIVERY') {
         simShares += amt / bp;
+        stockSharesHeld += tx.shares;
         totalInflows += amt;
         benchFlows.push({ day: d, amount: -amt });
       } else if (tx.type === 'SALE' || tx.type === 'OUTBOUND_DELIVERY') {
-        simShares -= amt / bp;
-        totalOutflows += amt;
-        benchFlows.push({ day: d, amount: amt });
-      } else if (tx.type === 'DIVIDEND') {
-        totalOutflows += amt;
-        benchFlows.push({ day: d, amount: amt });
+        const sellFrac =
+          stockSharesHeld > 1e-8 ? Math.min(1, tx.shares / stockSharesHeld) : 1;
+        const benchSharesToSell = simShares * sellFrac;
+        const benchProceeds = benchSharesToSell * bp;
+        simShares = Math.max(0, simShares - benchSharesToSell);
+        stockSharesHeld = Math.max(0, stockSharesHeld - tx.shares);
+        if (benchProceeds > 0.01) {
+          benchOutflows += benchProceeds;
+          benchFlows.push({ day: d, amount: benchProceeds });
+        }
       }
     }
 
@@ -519,7 +540,7 @@ function computeSleeveComparison(
         : ((getBenchPrice(endDay) / getBenchPrice(startDay)) ** (365 / holdingDays) - 1) * 100;
 
     const totalProfit = h.unrealizedGain + h.realizedGain + h.dividendsReceived;
-    const benchProfit = endBenchVal + totalOutflows - totalInflows;
+    const benchProfit = endBenchVal + benchOutflows - totalInflows;
     const activeEuroDiff = totalProfit - benchProfit;
     const alphaPaPct = h.xirrPct - benchmarkXirrPct;
     evaluatedStockPicks.push({
@@ -696,8 +717,15 @@ function computeGermanTaxReport(
       .filter((l) => l.shares > 1e-7)
       .map((l) => {
         const daysHeld = Math.max(0, asOfEpochDay - l.day);
-        const isTaxFree = daysHeld > 365;
-        const unlockEpochDay = l.day + 366;
+        // Exact German § 23 EStG / §§ 187-188 BGB 1-year holding period (leap-year safe: +1 calendar year + 1 day)
+        const purchaseDt = new Date(l.day * 86_400_000);
+        const unlockDt = Date.UTC(
+          purchaseDt.getUTCFullYear() + 1,
+          purchaseDt.getUTCMonth(),
+          purchaseDt.getUTCDate() + 1
+        );
+        const unlockEpochDay = Math.floor(unlockDt / 86_400_000);
+        const isTaxFree = asOfEpochDay >= unlockEpochDay;
         const daysUntilTaxFree = isTaxFree ? 0 : Math.max(1, unlockEpochDay - asOfEpochDay);
         const costBasis = l.shares * l.costPerShare;
         const currentValue = l.shares * h.currentPriceInBase;
@@ -774,8 +802,14 @@ function computeGermanTaxReport(
   }
   lossCandidates.sort((a, b) => a.unrealizedLoss - b.unrealizedLoss);
 
-  // Next-January Vorabpauschale Estimator (BMF Basiszins = 2.53%)
-  const basiszinsPct = 2.53;
+  // Next-January Vorabpauschale Estimator (official BMF Basiszins per tax year per § 18 Abs. 4 InvStG)
+  const BASISZINS_BY_YEAR: Record<number, number> = {
+    2023: 2.55,
+    2024: 2.29,
+    2025: 2.53,
+    2026: 3.20, // BMF official 2026 Basiszins (published Jan 2, 2026)
+  };
+  const basiszinsPct = BASISZINS_BY_YEAR[taxYear] ?? 3.20;
   const vorabpauschaleByDepot: VorabpauschaleDepotEstimate[] = [];
   let estimatedVorabpauschaleTaxTotal = 0;
 
@@ -795,18 +829,23 @@ function computeGermanTaxReport(
       const endVal = sh * endQuote;
       depotEtfVal += endVal;
 
-      const ytdGain = Math.max(0, endVal - startVal);
-      if (ytdGain <= 0) continue;
-
+      const ytdGain = endVal - startVal;
       const basisertrag = startVal * (basiszinsPct / 100) * 0.7;
       // Scale YTD distributions proportionally to this depot's share of total security shares
       const totalSecDist = ytdDistributionsBySec.get(secUuid) ?? 0;
       const depotShareFrac = h.shares > 1e-6 ? Math.min(1, sh / h.shares) : 1;
       const depotDist = totalSecDist * depotShareFrac;
 
-      const vorabGross = Math.max(0, Math.min(basisertrag, ytdGain) - depotDist);
-      // 30% Teilfreistellung -> 70% taxable @ 26.375% Abgeltungssteuer + Soli
-      const taxDue = vorabGross * 0.7 * 0.26375;
+      // Legal § 18 Abs. 1 InvStG formula: min(Basisertrag, Wertsteigerung + Ausschüttungen) - Ausschüttungen
+      const mehrbetrag = Math.max(0, ytdGain + depotDist);
+      const vorabGross = Math.max(0, Math.min(basisertrag, mehrbetrag) - depotDist);
+      if (vorabGross <= 0) continue;
+
+      // Asset-class-aware Teilfreistellung (§ 20 InvStG): Equity >= 51% -> 30%, Mixed >= 25% -> 15%, Bond/Other -> 0%
+      const lt = classifySecurityLookThrough(h);
+      const eqShare = (lt.assetClass['Aktien (ETFs)'] ?? 0) + (lt.assetClass['Einzelaktien'] ?? 0);
+      const tfRate = eqShare >= 0.51 ? 0.30 : eqShare >= 0.25 ? 0.15 : 0;
+      const taxDue = vorabGross * (1 - tfRate) * 0.26375;
       depotTax += taxDue;
     }
 
@@ -972,7 +1011,6 @@ function computeCostAndHygiene(
   const accountYields: AccountYieldAuditItem[] = [];
   let totalIdleCashEur = 0;
   let totalCashForWeighted = 0;
-  let totalInterest12M = 0;
 
   for (const a of accounts) {
     if (a.balanceInBase <= 1) continue;
@@ -992,7 +1030,6 @@ function computeCostAndHygiene(
 
     if (isIdle) totalIdleCashEur += a.balanceInBase;
     totalCashForWeighted += a.balanceInBase;
-    totalInterest12M += interestLast12M;
 
     accountYields.push({
       accountUuid: a.account.uuid,
@@ -1008,8 +1045,12 @@ function computeCostAndHygiene(
   }
   accountYields.sort((a, b) => b.currentBalance - a.currentBalance);
 
+  // Balance-weighted average of each account's effective 12M APY (prevents denominator spikes when cash was recently deployed)
   const weightedCashApyPct =
-    totalCashForWeighted > 0 ? (totalInterest12M / totalCashForWeighted) * 100 : 0;
+    totalCashForWeighted > 0
+      ? accountYields.reduce((s, a) => s + a.currentBalance * a.effectiveApyPct, 0) /
+        totalCashForWeighted
+      : 0;
 
   return {
     etfTerItems,
@@ -1060,9 +1101,9 @@ function computeRiskParityAndVar(
   let monthlyVar95Pct: number | null = null;
   let monthlyCvar95Pct: number | null = null;
   if (monthlyReturns.length >= 12) {
-    const idx5 = Math.max(0, Math.floor(monthlyReturns.length * 0.05));
+    const idx5 = Math.max(0, Math.ceil(monthlyReturns.length * 0.05) - 1);
     monthlyVar95Pct = monthlyReturns[idx5];
-    const tail = monthlyReturns.slice(0, Math.max(1, idx5 + 1));
+    const tail = monthlyReturns.slice(0, idx5 + 1);
     monthlyCvar95Pct = tail.reduce((s, v) => s + v, 0) / tail.length;
   }
 
@@ -1070,8 +1111,8 @@ function computeRiskParityAndVar(
   let dailyVar95Pct: number | null = null;
   let dailyVar99Pct: number | null = null;
   if (sortedDailyPct.length >= 40) {
-    dailyVar95Pct = sortedDailyPct[Math.floor(sortedDailyPct.length * 0.05)];
-    dailyVar99Pct = sortedDailyPct[Math.floor(sortedDailyPct.length * 0.01)];
+    dailyVar95Pct = sortedDailyPct[Math.max(0, Math.ceil(sortedDailyPct.length * 0.05) - 1)];
+    dailyVar99Pct = sortedDailyPct[Math.max(0, Math.ceil(sortedDailyPct.length * 0.01) - 1)];
   }
 
   // 2. Marginal Risk Contribution per open holding over last 1Y (weekdays)
@@ -1213,7 +1254,7 @@ function sanitizeSingleDayGlitches(prices: number[]): number[] {
   return out;
 }
 
-function computeStdDevAnnualized(returns: number[]): number | null {
+function computeStdDevAnnualized(returns: number[], periodsPerYear = 252): number | null {
   if (returns.length < 15) return null;
   const mean = returns.reduce((s, r) => s + r, 0) / returns.length;
   let sumSq = 0;
@@ -1221,5 +1262,5 @@ function computeStdDevAnnualized(returns: number[]): number | null {
     const d = r - mean;
     sumSq += d * d;
   }
-  return Math.sqrt(sumSq / (returns.length - 1)) * Math.sqrt(252) * 100;
+  return Math.sqrt(sumSq / (returns.length - 1)) * Math.sqrt(periodsPerYear) * 100;
 }

@@ -1,4 +1,10 @@
-import { CurrencyConverter, epochDayToIso, getPriceOnOrBefore, isoToEpochDay } from './currency';
+import {
+  CurrencyConverter,
+  epochDayToIso,
+  getLatestAndPrevPrice,
+  getPriceOnOrBefore,
+  isoToEpochDay,
+} from './currency';
 import type {
   AccountBalance,
   PerformanceSummary,
@@ -67,6 +73,32 @@ export class PerformanceCalculator {
       slice: this.daily.slice(startIdx),
       prevBeforeSlice: startIdx > 0 ? this.daily[startIdx - 1] : null,
     };
+  }
+
+  /**
+   * Returns the UN-downsampled daily TTWROR index (`1.0` = start of range) for accurate
+   * statistical analytics (weekly correlations, beta, etc.) without chart downsampling gaps.
+   */
+  getDailyTtwrorIndex(
+    range: TimeRangeKey
+  ): Array<{ epochDay: number; date: string; ttwrorIndex: number }> {
+    const { slice, prevBeforeSlice } = this.getRangeSlice(range);
+    if (slice.length === 0) return [];
+    let ttwrorIndex = 1.0;
+    let prevVal = prevBeforeSlice ? prevBeforeSlice.totalValue : 0;
+    const out: Array<{ epochDay: number; date: string; ttwrorIndex: number }> = [];
+    for (const d of slice) {
+      const denom = prevVal + d.inboundFlow;
+      if (denom > 0.01) {
+        const dailyReturn = (d.totalValue - prevVal - d.externalFlow) / denom;
+        if (Number.isFinite(dailyReturn) && dailyReturn > -0.99 && dailyReturn < 5) {
+          ttwrorIndex *= 1 + dailyReturn;
+        }
+      }
+      prevVal = d.totalValue;
+      out.push({ epochDay: d.epochDay, date: d.date, ttwrorIndex });
+    }
+    return out;
   }
 
   getSummary(range: TimeRangeKey): PerformanceSummary {
@@ -419,7 +451,10 @@ function buildDailyHistory(
       if (shares <= 1e-6) continue;
       const sec = securityMap.get(secUuid);
       if (!sec) continue;
-      const quote = getPriceOnOrBefore(sec.prices, day);
+      const quote =
+        day === asOfEpochDay
+          ? getLatestAndPrevPrice(sec).latest || getPriceOnOrBefore(sec.prices, day)
+          : getPriceOnOrBefore(sec.prices, day);
       const priceBase =
         quote > 0
           ? converter.toBase(quote, sec.currencyCode, day)
@@ -547,9 +582,9 @@ export function computeXirr(cashflows: Array<{ day: number; amount: number }>): 
     }
   }
 
-  // Fallback: bisection on [-0.95, 5.0]
-  let lo = -0.95;
-  let hi = 5.0;
+  // Fallback: bisection on [-0.99, 10.0]
+  let lo = -0.99;
+  let hi = 10.0;
   let fLo = npv(lo);
   const fHi = npv(hi);
   if (fLo * fHi > 0) return null;

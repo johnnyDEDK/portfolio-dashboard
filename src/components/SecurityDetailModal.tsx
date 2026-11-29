@@ -18,6 +18,7 @@ import {
   formatShares,
   formatShortDate,
 } from './Formatters';
+import { InfoTip } from './InfoTip';
 
 interface SecurityDetailModalProps {
   holding: SecurityHolding | null;
@@ -178,7 +179,13 @@ export function SecurityDetailModal({
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">XIRR (p.a.)</div>
+              <div className="inline-flex items-center gap-1 text-slate-500">
+                <span>XIRR (p.a.)</span>
+                <InfoTip
+                  title="XIRR inkl. & exkl. Dividenden"
+                  body="Der interne Zinsfuß (IZF / XIRR) misst deine persönliche jährliche Rendite unter Berücksichtigung aller Kauf-/Verkaufszeitpunkte. „inkl. Div.“ enthält alle Dividenden-Cashflows, „exkl. Div.“ zeigt die reine Kurs-/Handelsrendite p.a."
+                />
+              </div>
               <div
                 className={`text-sm font-bold tabular-nums mt-0.5 ${
                   holding.xirrPct == null
@@ -205,7 +212,13 @@ export function SecurityDetailModal({
               </div>
             </div>
             <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-              <div className="text-slate-500">Aktueller Kurs</div>
+              <div className="inline-flex items-center gap-1 text-slate-500">
+                <span>Aktueller Kurs</span>
+                <InfoTip
+                  title="Aktueller Kurs & FIFO Ø"
+                  body="Zeigt den aktuellsten Kurs in deiner Basiswährung sowie deinen steuerlichen durchschnittlichen Einstandskurs nach dem First-In-First-Out-Prinzip (FIFO) inkl. Kaufgebühren."
+                />
+              </div>
               <div className="text-sm font-bold text-slate-100 tabular-nums mt-0.5">
                 {formatCurrency(holding.currentPriceInBase, ccy, false)}
               </div>
@@ -227,7 +240,13 @@ export function SecurityDetailModal({
           {chartData.length > 2 ? (
             <section className="rounded-2xl bg-slate-950/60 border border-slate-800 p-3.5 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-slate-300">Kursverlauf &amp; Einstiegspunkte</span>
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-300">
+                  Kursverlauf &amp; Einstiegspunkte
+                  <InfoTip
+                    title="Kursverlauf & Kauf-/Verkaufspunkte"
+                    body="Die blaue Linie zeigt die historischen Schlusskurse aus deiner Portfolio-Datei. Grüne bzw. rote Punkte markieren deinen tatsächlichen Ausführungskurs (Kaufbetrag ÷ Stückzahl); die gelbe Linie zeigt deinen aktuellen FIFO-Durchschnittskurs."
+                  />
+                </span>
                 <div className="flex items-center gap-3 text-[11px] text-slate-400">
                   <span className="inline-flex items-center gap-1">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" /> Kauf

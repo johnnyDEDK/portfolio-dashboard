@@ -3,6 +3,7 @@ import type { SecurityFundamentals } from './fundamentalsMapper';
 import { canonicalizeCompanyName } from './etfDataMapper';
 import { computeLookThroughReport } from './lookthrough';
 import type { LiveEtfData } from './etfDataMapper';
+import { isoToEpochDay } from './currency';
 
 export type RecommendationTier = 'STRONG_BUY' | 'BUY' | 'HOLD' | 'CAUTION' | 'AVOID';
 
@@ -170,6 +171,7 @@ function computeRsi14(closes: number[]): number | null {
     avgGain = (avgGain * (period - 1) + gain) / period;
     avgLoss = (avgLoss * (period - 1) + loss) / period;
   }
+  if (avgGain === 0 && avgLoss === 0) return 50;
   if (avgLoss === 0) return 100;
   const rs = avgGain / avgLoss;
   return 100 - 100 / (1 + rs);
@@ -194,7 +196,8 @@ function findPriceAtOrBefore(prices: HistoricalPrice[], targetEpochDay: number):
 
 function computeTechnicals(
   security: Security,
-  benchmarkRet12MPct: number | null
+  benchmarkRet12MPct: number | null,
+  asOfEpochDay: number
 ): WatchlistTechnicals {
   const prices = sanitizePrices(security.prices);
   const latest = security.latest;
@@ -277,6 +280,7 @@ function computeTechnicals(
   let trendRegime: TrendRegime = 'insufficient';
   if (sma50 != null && sma200 != null) {
     if (currentPrice > sma50 && sma50 > sma200) trendRegime = 'strong_uptrend';
+    else if (currentPrice > sma50 && currentPrice > sma200) trendRegime = 'recovery';
     else if (currentPrice > sma200 && currentPrice <= sma50) trendRegime = 'uptrend_pullback';
     else if (currentPrice > sma50 && currentPrice <= sma200) trendRegime = 'recovery';
     else trendRegime = 'downtrend';
@@ -318,26 +322,30 @@ function computeTechnicals(
     }
   }
 
-  // Multi-horizon returns by calendar days
+  // Multi-horizon returns by calendar days (with upper staleness bounds so multi-year gaps never distort returns)
   const lastEp = lastBar.epochDay;
   const p1m = findPriceAtOrBefore(prices, lastEp - 30);
   const p3m = findPriceAtOrBefore(prices, lastEp - 91);
   const p6m = findPriceAtOrBefore(prices, lastEp - 182);
   const p12m = findPriceAtOrBefore(prices, lastEp - 365);
 
-  const ret1MPct = p1m && p1m.close > 0 ? ((currentPrice - p1m.close) / p1m.close) * 100 : null;
-  const ret3MPct = p3m && p3m.close > 0 ? ((currentPrice - p3m.close) / p3m.close) * 100 : null;
-  const ret6MPct = p6m && p6m.close > 0 ? ((currentPrice - p6m.close) / p6m.close) * 100 : null;
-  const ret12MPct =
-    p12m && p12m.close > 0 && lastEp - p12m.epochDay >= 300
-      ? ((currentPrice - p12m.close) / p12m.close) * 100
-      : null;
+  const p1mValid = p1m && p1m.close > 0 && lastEp - p1m.epochDay <= 45 ? p1m : null;
+  const p3mValid = p3m && p3m.close > 0 && lastEp - p3m.epochDay <= 110 ? p3m : null;
+  const p6mValid = p6m && p6m.close > 0 && lastEp - p6m.epochDay <= 205 ? p6m : null;
+  const p12mValid = p12m && p12m.close > 0 && lastEp - p12m.epochDay <= 400 ? p12m : null;
+
+  const ret1MPct = p1mValid ? ((currentPrice - p1mValid.close) / p1mValid.close) * 100 : null;
+  const ret3MPct = p3mValid ? ((currentPrice - p3mValid.close) / p3mValid.close) * 100 : null;
+  const ret6MPct = p6mValid ? ((currentPrice - p6mValid.close) / p6mValid.close) * 100 : null;
+  const ret12MPct = p12mValid ? ((currentPrice - p12mValid.close) / p12mValid.close) * 100 : null;
   const momentum12Ex1Pct =
-    p12m && p1m && p12m.close > 0 && lastEp - p12m.epochDay >= 300
-      ? ((p1m.close - p12m.close) / p12m.close) * 100
-      : null;
+    p12mValid && p1mValid ? ((p1mValid.close - p12mValid.close) / p12mValid.close) * 100 : null;
+  // Only compare 12M relative strength against the portfolio if this security's quote is reasonably fresh (<= 14d lag)
+  const isFreshQuote = asOfEpochDay - lastEp <= 14;
   const relStrength12MPct =
-    ret12MPct != null && benchmarkRet12MPct != null ? ret12MPct - benchmarkRet12MPct : null;
+    isFreshQuote && ret12MPct != null && benchmarkRet12MPct != null
+      ? ret12MPct - benchmarkRet12MPct
+      : null;
 
   // 52-week range & ATH drawdown
   const bars1Y = prices.filter((p) => p.epochDay >= lastEp - 365);
@@ -374,20 +382,27 @@ function computeTechnicals(
   for (const c of closes) if (c > ath) ath = c;
   const drawdownFromAthPct = ath > 0 ? ((currentPrice - ath) / ath) * 100 : null;
 
-  // 1Y Volatility & Sharpe
+  // 1Y Volatility & Sharpe (gap-normalized: skips multi-week data holes and normalizes per-calendar-day variance)
   let vol1YPct: number | null = null;
   let sharpe1Y: number | null = null;
   if (bars1Y.length >= 25) {
-    const dailyRets: number[] = [];
+    // Normalize each log return by sqrt(dtDays / 1.45) to handle weekends, holidays, crypto 365d, and sparse quotes cleanly
+    const normRets: number[] = [];
+    let totalSpanDays = 0;
     for (let i = 1; i < bars1Y.length; i++) {
+      const dt = bars1Y[i].epochDay - bars1Y[i - 1].epochDay;
+      if (dt <= 0 || dt > 10) continue; // skip multi-week data gaps (e.g. 39d holes)
       const r = Math.log(bars1Y[i].close / bars1Y[i - 1].close);
-      if (Number.isFinite(r) && Math.abs(r) < 0.5) dailyRets.push(r);
+      if (Number.isFinite(r) && Math.abs(r) < 1.2) {
+        normRets.push(r / Math.sqrt(dt));
+        totalSpanDays += dt;
+      }
     }
-    if (dailyRets.length >= 20) {
-      const mean = dailyRets.reduce((s, r) => s + r, 0) / dailyRets.length;
-      const variance =
-        dailyRets.reduce((s, r) => s + (r - mean) * (r - mean), 0) / (dailyRets.length - 1);
-      const annVol = Math.sqrt(variance * 252) * 100;
+    if (normRets.length >= 20 && totalSpanDays >= 45) {
+      const mean = normRets.reduce((s, r) => s + r, 0) / normRets.length;
+      const variancePerDay =
+        normRets.reduce((s, r) => s + (r - mean) * (r - mean), 0) / (normRets.length - 1);
+      const annVol = Math.sqrt(variancePerDay * 365) * 100;
       vol1YPct = annVol;
       if (annVol > 0.5 && ret12MPct != null) {
         sharpe1Y = (ret12MPct - 2.5) / annVol;
@@ -461,35 +476,69 @@ function computeTechnicals(
   };
 }
 
-/** Pearson correlation between a security's daily returns and portfolio daily TTWROR index over 1Y. */
+/**
+ * Weekly (7-calendar-day) Pearson log-return correlation between a security and the UN-downsampled
+ * portfolio daily TTWROR index over the last 1–2 years.
+ *
+ * Why weekly instead of daily: eliminates the Epps / non-synchronous close-time bias between US/Tradegate
+ * quotes (22:00 CET) and Xetra ETFs (17:30 CET) — e.g. Amazon (`AMZ.TG`) moves from a misleading
+ * 0.06 daily correlation to its true ~0.50+ weekly correlation with a tech-heavy portfolio!
+ */
 function computePortfolioCorrelation(
   security: Security,
-  portfolioIndexByDate: Map<string, number>
+  portfolioDailyIndex: Array<{ epochDay: number; date: string; ttwrorIndex: number }>
 ): number | null {
-  if (portfolioIndexByDate.size < 30) return null;
+  if (portfolioDailyIndex.length < 100) return null;
   const prices = sanitizePrices(security.prices);
-  if (prices.length < 30) return null;
+  if (prices.length < 40) return null;
 
-  const recent = prices.slice(-260);
+  const portByDay = new Map<number, number>();
+  for (const pt of portfolioDailyIndex) {
+    portByDay.set(pt.epochDay, pt.ttwrorIndex);
+  }
+
+  const lastPortDay = portfolioDailyIndex[portfolioDailyIndex.length - 1].epochDay;
+  const firstPortDay = portfolioDailyIndex[0].epochDay;
+  const lastSecDay = prices[prices.length - 1].epochDay;
+  const endDay = Math.min(lastPortDay, lastSecDay);
+
+  // Sample non-overlapping 7-calendar-day anchors backwards up to 104 weeks (2Y)
   const xs: number[] = [];
   const ys: number[] = [];
+  let anchor = endDay;
 
-  for (let i = 1; i < recent.length; i++) {
-    const pNow = recent[i];
-    const pPrev = recent[i - 1];
-    const portNow = portfolioIndexByDate.get(pNow.date);
-    const portPrev = portfolioIndexByDate.get(pPrev.date);
-    if (portNow && portPrev && portNow > 0 && portPrev > 0 && pPrev.close > 0) {
+  for (let w = 0; w < 104 && anchor - 7 >= firstPortDay; w++) {
+    const prevAnchor = anchor - 7;
+    const pNow = findPriceAtOrBefore(prices, anchor);
+    const pPrev = findPriceAtOrBefore(prices, prevAnchor);
+    const portNow = portByDay.get(anchor);
+    const portPrev = portByDay.get(prevAnchor);
+
+    // Require fresh quotes within 5 calendar days of each weekly anchor so multi-week data gaps never inject 0 returns
+    if (
+      pNow &&
+      pPrev &&
+      anchor - pNow.epochDay <= 5 &&
+      prevAnchor - pPrev.epochDay <= 5 &&
+      pNow.epochDay > pPrev.epochDay &&
+      pNow.close > 0 &&
+      pPrev.close > 0 &&
+      portNow != null &&
+      portPrev != null &&
+      portNow > 0 &&
+      portPrev > 0
+    ) {
       const rx = Math.log(pNow.close / pPrev.close);
       const ry = Math.log(portNow / portPrev);
-      if (Number.isFinite(rx) && Number.isFinite(ry) && Math.abs(rx) < 0.4 && Math.abs(ry) < 0.2) {
+      if (Number.isFinite(rx) && Number.isFinite(ry) && Math.abs(rx) < 0.8 && Math.abs(ry) < 0.4) {
         xs.push(rx);
         ys.push(ry);
       }
     }
+    anchor = prevAnchor;
   }
 
-  if (xs.length < 25) return null;
+  if (xs.length < 20) return null;
   const mx = xs.reduce((s, v) => s + v, 0) / xs.length;
   const my = ys.reduce((s, v) => s + v, 0) / ys.length;
   let cov = 0;
@@ -728,10 +777,11 @@ function scoreQuality(f: SecurityFundamentals): {
     else pts += 18 * 1.2;
   }
 
-  // 4) Balance sheet health (Debt/Equity + Current Ratio)
+  // 4) Balance sheet health (Debt/Equity + Current Ratio) — guard negative equity (< 0)!
   if (f.debtToEquity != null) {
     count += 1.2;
-    if (f.debtToEquity < 0.3) pts += 92 * 1.2;
+    if (f.debtToEquity < 0) pts += 25 * 1.2; // Negative shareholders' equity -> distressed / high leverage risk
+    else if (f.debtToEquity < 0.3) pts += 92 * 1.2;
     else if (f.debtToEquity < 0.8) pts += 75 * 1.2;
     else if (f.debtToEquity < 1.5) pts += 52 * 1.2;
     else pts += 25 * 1.2;
@@ -920,17 +970,12 @@ export function evaluateWatchlist(
       .map((h) => [h.security.isin!.trim().toUpperCase(), h])
   );
 
-  // Portfolio 1Y daily index for correlation & relative strength benchmark
+  // Portfolio 1Y summary + UN-downsampled 3Y daily TTWROR index for weekly correlation
   const perf1Y = snapshot.getPerformance('1Y');
   const totalPortfolioValue = Math.max(1, perf1Y.totalValue);
   const benchmarkRet12MPct = Number.isFinite(perf1Y.ttwrorPct) ? perf1Y.ttwrorPct : null;
-
-  const portfolioIndexByDate = new Map<string, number>();
-  for (const pt of perf1Y.timeSeries) {
-    if (pt.ttwrorPct != null) {
-      portfolioIndexByDate.set(pt.date, 100 + pt.ttwrorPct);
-    }
-  }
+  const portfolioDailyIndex = snapshot.getDailyTtwrorIndex('3Y');
+  const asOfEpochDay = isoToEpochDay(snapshot.asOfDate);
 
   // Indirect ETF overlap via Look-Through engine
   const ltReport = computeLookThroughReport(
@@ -956,7 +1001,7 @@ export function evaluateWatchlist(
       rawFund?.isEtf ||
       /\b(ETF|UCITS|MSCI|FTSE|STOXX|S&P 500|NASDAQ-100)\b/i.test(sec.name);
 
-    const technicals = computeTechnicals(sec, benchmarkRet12MPct);
+    const technicals = computeTechnicals(sec, benchmarkRet12MPct, asOfEpochDay);
 
     // Live-adjust targetUpsidePct when quote currency matches listing currency and price moved!
     let fund = rawFund;
@@ -980,18 +1025,24 @@ export function evaluateWatchlist(
 
     const canonical = canonicalizeCompanyName(sec.name, sec.isin).toUpperCase();
     const ltMatch = overlapByCanonical.get(canonical);
-    const alreadyOwnedIndirectEtfPct = ltMatch ? ltMatch.indirectPct : 0;
+    // Use totalPortfolioValue as consistent denominator for BOTH direct and indirect exposure %
+    const alreadyOwnedIndirectEtfPct = ltMatch
+      ? (ltMatch.indirectValue / totalPortfolioValue) * 100
+      : 0;
     const totalExistingExposurePct = alreadyOwnedDirectPct + alreadyOwnedIndirectEtfPct;
 
-    const portfolioCorrelation = computePortfolioCorrelation(sec, portfolioIndexByDate);
+    const portfolioCorrelation = computePortfolioCorrelation(sec, portfolioDailyIndex);
 
-    // Volatility-adjusted (Risk-Parity) position sizing
+    // Volatility-adjusted (Risk-Parity) incremental target position sizing (subtracts full existing exposure!)
     const vol = technicals.vol1YPct ?? (isEtf ? 18 : 35);
     const rawTargetWeight = isEtf
       ? clamp((18 / Math.max(12, vol)) * 8, 4, 15)
       : clamp((22 / Math.max(15, vol)) * 3.5, 1.5, 5.5);
-    const adjustedTargetWeight = Math.max(0, Number((rawTargetWeight - totalExistingExposurePct * 0.5).toFixed(1)));
-    const recommendedWeightPct = Math.max(isEtf ? 2 : 1, adjustedTargetWeight);
+    const remainingCapacityWeight = Math.max(
+      0,
+      Number((rawTargetWeight - totalExistingExposurePct).toFixed(1))
+    );
+    const recommendedWeightPct = remainingCapacityWeight;
     const recommendedAmountEur = (recommendedWeightPct / 100) * totalPortfolioValue;
 
     // Days to next earnings release
@@ -1092,7 +1143,12 @@ export function evaluateWatchlist(
         );
       }
 
-      if (fund.debtToEquity != null && fund.debtToEquity < 0.35 && (fund.currentRatio ?? 0) >= 1.5) {
+      if (
+        fund.debtToEquity != null &&
+        fund.debtToEquity >= 0 &&
+        fund.debtToEquity < 0.35 &&
+        (fund.currentRatio ?? 0) >= 1.5
+      ) {
         bullPoints.push(
           `Sehr robuste Bilanz (Debt/Equity ${fund.debtToEquity.toFixed(2)}, Current Ratio ${fund.currentRatio?.toFixed(
             2
@@ -1121,7 +1177,11 @@ export function evaluateWatchlist(
       } else if (fund.psRatio != null && fund.psRatio > 12) {
         bearPoints.push(`Anspruchsvolles KUV (${fund.psRatio.toFixed(1)}x Umsatz) preist viel Zukunft ein.`);
       }
-      if (fund.debtToEquity != null && fund.debtToEquity > 1.2) {
+      if (fund.debtToEquity != null && fund.debtToEquity < 0) {
+        bearPoints.push(
+          `Negatives Eigenkapital (Debt/Equity ${fund.debtToEquity.toFixed(2)}) — erhöhte bilanzielle Hebelwirkung genau prüfen.`
+        );
+      } else if (fund.debtToEquity != null && fund.debtToEquity > 1.2) {
         bearPoints.push(`Erhöhte Verschuldung (Debt/Equity ${fund.debtToEquity.toFixed(2)}) schränkt Flexibilität ein.`);
       }
       if (fund.revenueGrowthYoYPct != null && fund.revenueGrowthYoYPct < 3) {

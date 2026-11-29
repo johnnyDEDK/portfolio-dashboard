@@ -663,6 +663,7 @@ export function classifySecurityLookThrough(
     regions: { [region]: 1 },
     currencies: { [currency]: 1 },
     sectors: { 'Rohstoffe & Sonstige': 1 },
+    topStocks: { [canonicalizeCompanyName(name, isin)]: 1.0 },
   };
 }
 
@@ -721,6 +722,7 @@ export function computeLookThroughReport(
   const classifiedHoldings: ClassifiedHoldingItem[] = [];
   let securitiesValue = 0;
   let coveredValue = 0;
+  let regionBaseValue = 0;
   let equitySectorBaseValue = 0;
 
   // Overlap tracking: company -> { directValue, indirectValue, sources }
@@ -748,8 +750,18 @@ export function computeLookThroughReport(
     for (const [k, w] of Object.entries(profile.assetClass)) {
       add(assetAcc, k, val * (w ?? 0));
     }
-    for (const [k, w] of Object.entries(profile.regions)) {
-      add(regionAcc, k, val * (w ?? 0));
+    // Regions apply to Equities + REITs + Bonds (exclude Crypto & Commodities so they don't inflate "Pazifik / Sonstige")
+    const regionEligibleShare =
+      (profile.assetClass['Aktien (ETFs)'] ?? 0) +
+      (profile.assetClass['Einzelaktien'] ?? 0) +
+      (profile.assetClass['Immobilien (REITs)'] ?? 0) +
+      (profile.assetClass['Anleihen'] ?? 0);
+    if (regionEligibleShare > 0) {
+      const regVal = val * regionEligibleShare;
+      regionBaseValue += regVal;
+      for (const [k, w] of Object.entries(profile.regions)) {
+        add(regionAcc, k, regVal * (w ?? 0));
+      }
     }
     for (const [k, w] of Object.entries(profile.currencies)) {
       add(currencyAcc, k, val * (w ?? 0));
@@ -794,14 +806,23 @@ export function computeLookThroughReport(
     if (a.balanceInBase <= 0.01) continue;
     cashTotal += a.balanceInBase;
     add(assetAcc, 'Cash', a.balanceInBase);
+    const accCcy = a.account.currencyCode.toUpperCase();
     const ccyKey: CurrencyBucket =
-      a.account.currencyCode === 'USD'
+      accCcy === 'EUR'
+        ? 'EUR'
+        : accCcy === 'USD'
         ? 'USD'
-        : a.account.currencyCode === 'CHF'
+        : accCcy === 'CHF'
         ? 'CHF'
-        : a.account.currencyCode === 'GBP'
+        : accCcy === 'GBP'
         ? 'GBP'
-        : 'EUR';
+        : accCcy === 'JPY'
+        ? 'JPY'
+        : accCcy === 'HKD' || accCcy === 'CNY' || accCcy === 'CNH'
+        ? 'HKD / CNY'
+        : accCcy === 'DKK' || accCcy === 'SEK' || accCcy === 'NOK'
+        ? 'DKK / Nordics'
+        : 'Sonstige';
     add(currencyAcc, ccyKey, a.balanceInBase);
   }
 
@@ -840,7 +861,7 @@ export function computeLookThroughReport(
     totalValue,
     securitiesValue,
     assetClasses: toSlices(assetAcc, totalValue),
-    regions: toSlices(regionAcc, securitiesValue),
+    regions: toSlices(regionAcc, regionBaseValue),
     currencies: toSlices(currencyAcc, totalValue),
     sectors: toSlices(sectorAcc, equitySectorBaseValue),
     overlaps,

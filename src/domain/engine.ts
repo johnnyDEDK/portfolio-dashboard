@@ -113,6 +113,7 @@ export function buildPortfolioSnapshot(client: PortfolioClient): PortfolioSnapsh
     allocations,
     benchmarkCandidates,
     getPerformance,
+    getDailyTtwrorIndex: (range: TimeRangeKey) => perfCalc.getDailyTtwrorIndex(range),
     compareBenchmarks,
     getDeepAnalytics,
     getProAudit,
