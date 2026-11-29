@@ -4,10 +4,13 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { mapExtraEtfPayload } from './src/domain/etfDataMapper';
 
 /**
- * Dev-server-only middleware so local development can load a `.portfolio` file from the workspace
- * with one click. Completely inactive in production builds (`vite build`).
+ * Dev-server-only middleware for:
+ *  1) `/__dev/local-portfolio` — 1-click load of workspace `.portfolio` file during local dev
+ *  2) `/api/etf-info?isin=...` — local dev mirror of Cloudflare Pages Function `functions/api/etf-info.ts`
+ * Completely inactive in production builds (`vite build`).
  */
 function devLocalPortfolioPlugin(): Plugin {
   return {
@@ -27,6 +30,45 @@ function devLocalPortfolioPlugin(): Plugin {
         res.setHeader('X-Portfolio-Filename', encodeURIComponent(fileName));
         res.end(buf);
       });
+
+      server.middlewares.use('/api/etf-info', async (req, res) => {
+        const url = new URL(req.url || '/', 'http://localhost');
+        const isin = (url.searchParams.get('isin') || '').trim().toUpperCase();
+        if (!/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)) {
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: 'Ungültige ISIN' }));
+          return;
+        }
+        try {
+          const upstream = await fetch(
+            `https://extraetf.com/api-v2/detail/?isin=${encodeURIComponent(isin)}`,
+            { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' } }
+          );
+          if (!upstream.ok) {
+            res.statusCode = 502;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: `HTTP ${upstream.status}`, isin }));
+            return;
+          }
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const raw = (await upstream.json()) as { results?: any[] };
+          const mapped = mapExtraEtfPayload(isin, raw?.results?.[0]);
+          if (!mapped) {
+            res.statusCode = 404;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ error: 'Keine Breakdown-Daten', isin }));
+            return;
+          }
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.end(JSON.stringify(mapped));
+        } catch (err) {
+          res.statusCode = 502;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: err instanceof Error ? err.message : 'Fehler', isin }));
+        }
+      });
     },
   };
 }
@@ -39,6 +81,9 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png'],
+      workbox: {
+        navigateFallbackDenylist: [/^\/api\//],
+      },
       manifest: {
         name: 'Portfolio Dashboard',
         short_name: 'Portfolio',

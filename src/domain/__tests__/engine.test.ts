@@ -243,6 +243,10 @@ describe('domain calculation engine', () => {
       expect(lt.currencies.reduce((s, x) => s + x.pct, 0)).toBeCloseTo(100, 1);
       expect(lt.sectors.reduce((s, x) => s + x.pct, 0)).toBeCloseTo(100, 1);
       expect(lt.overlaps.length).toBeGreaterThan(3);
+      // Verify TSMC appears prominently in Look-Through overlaps
+      const tsmc = lt.overlaps.find((o) => o.company.includes('TSMC'));
+      expect(tsmc).toBeDefined();
+      expect(tsmc!.indirectPct).toBeGreaterThan(0.5);
 
       // Pro-Audit verification (Sleeves, German Tax Cockpit, TER/Cash Audit, Risk Parity & VaR)
       const audit = snap.getProAudit();

@@ -1,3 +1,4 @@
+import { canonicalizeCompanyName, type LiveEtfData } from './etfDataMapper';
 import type { AccountBalance, SecurityHolding } from './types';
 
 export type AssetBucket =
@@ -30,8 +31,9 @@ export type SectorBucket =
   | 'Rohstoffe & Sonstige';
 
 export interface SecurityLookThroughProfile {
-  source: 'isin' | 'index' | 'heuristic' | 'manual';
+  source: 'live' | 'isin' | 'index' | 'heuristic' | 'manual';
   label: string; // e.g. "MSCI World Index", "Einzelaktie (USA · IT)"
+  updatedAt?: string; // YYYY-MM-DD when source === 'live'
   assetClass: Partial<Record<AssetBucket, number>>; // sums to 1
   regions: Partial<Record<RegionBucket, number>>; // sums to 1 (for equity/REIT/bond portion)
   currencies: Partial<Record<CurrencyBucket, number>>; // sums to 1
@@ -106,14 +108,19 @@ const IDX_MSCI_WORLD: Omit<SecurityLookThroughProfile, 'source'> = {
     'Rohstoffe & Sonstige': 0.03,
   },
   topStocks: {
+    Nvidia: 0.052,
     Apple: 0.048,
     Microsoft: 0.044,
-    Nvidia: 0.046,
-    Amazon: 0.028,
-    Alphabet: 0.027,
-    'Meta Platforms': 0.019,
-    Tesla: 0.013,
+    Amazon: 0.029,
+    Alphabet: 0.028,
+    'Meta Platforms': 0.02,
+    Broadcom: 0.017,
+    Tesla: 0.014,
+    'Eli Lilly': 0.011,
     'JPMorgan Chase': 0.01,
+    'Berkshire Hathaway': 0.009,
+    Visa: 0.008,
+    ASML: 0.005,
     'Novo Nordisk': 0.005,
     SAP: 0.004,
   },
@@ -150,15 +157,20 @@ const IDX_ACWI: Omit<SecurityLookThroughProfile, 'source'> = {
     'Rohstoffe & Sonstige': 0.03,
   },
   topStocks: {
+    Nvidia: 0.046,
     Apple: 0.042,
     Microsoft: 0.039,
-    Nvidia: 0.041,
     Amazon: 0.025,
     Alphabet: 0.024,
     'Meta Platforms': 0.017,
+    Broadcom: 0.015,
+    'TSMC (Taiwan Semiconductor)': 0.012,
     Tesla: 0.011,
+    'Eli Lilly': 0.009,
     'JPMorgan Chase': 0.009,
+    'Berkshire Hathaway': 0.008,
     Tencent: 0.005,
+    ASML: 0.004,
     'Novo Nordisk': 0.004,
     SAP: 0.003,
   },
@@ -179,13 +191,15 @@ const IDX_NASDAQ_100: Omit<SecurityLookThroughProfile, 'source'> = {
     'Rohstoffe & Sonstige': 0.01,
   },
   topStocks: {
+    Nvidia: 0.09,
     Apple: 0.088,
     Microsoft: 0.082,
-    Nvidia: 0.085,
+    Broadcom: 0.058,
     Amazon: 0.055,
     Alphabet: 0.052,
     'Meta Platforms': 0.048,
     Tesla: 0.035,
+    ASML: 0.01,
     'Intuitive Surgical': 0.012,
   },
 };
@@ -207,13 +221,16 @@ const IDX_SP500: Omit<SecurityLookThroughProfile, 'source'> = {
     'Rohstoffe & Sonstige': 0.03,
   },
   topStocks: {
+    Nvidia: 0.072,
     Apple: 0.068,
     Microsoft: 0.064,
-    Nvidia: 0.065,
     Amazon: 0.038,
     Alphabet: 0.037,
     'Meta Platforms': 0.026,
+    Broadcom: 0.022,
     Tesla: 0.018,
+    'Berkshire Hathaway': 0.016,
+    'Eli Lilly': 0.015,
     'JPMorgan Chase': 0.014,
   },
 };
@@ -222,21 +239,25 @@ const IDX_EM: Omit<SecurityLookThroughProfile, 'source'> = {
   label: 'Emerging Markets (Schwellenländer)',
   assetClass: { 'Aktien (ETFs)': 1 },
   regions: { 'Schwellenländer (EM)': 1.0 },
-  currencies: { 'HKD / CNY': 0.3, USD: 0.05, Sonstige: 0.65 },
+  currencies: { 'HKD / CNY': 0.25, USD: 0.05, Sonstige: 0.7 },
   sectors: {
-    'IT & Technologie': 0.23,
-    Finanzen: 0.22,
-    Konsum: 0.18,
-    Kommunikation: 0.09,
+    'IT & Technologie': 0.32,
+    Finanzen: 0.21,
+    Konsum: 0.14,
+    Kommunikation: 0.07,
     Industrie: 0.07,
-    'Energie & Versorger': 0.08,
+    'Energie & Versorger': 0.06,
     Gesundheit: 0.04,
     'Rohstoffe & Sonstige': 0.09,
   },
   topStocks: {
-    Tencent: 0.042,
-    Meituan: 0.013,
-    Xiaomi: 0.008,
+    'TSMC (Taiwan Semiconductor)': 0.115,
+    'Samsung Electronics': 0.045,
+    'SK hynix': 0.028,
+    Tencent: 0.035,
+    Alibaba: 0.02,
+    Meituan: 0.011,
+    Xiaomi: 0.009,
   },
 };
 
@@ -256,8 +277,14 @@ const IDX_EUROPE_600: Omit<SecurityLookThroughProfile, 'source'> = {
     'Rohstoffe & Sonstige': 0.08,
   },
   topStocks: {
-    'Novo Nordisk': 0.028,
+    ASML: 0.026,
     SAP: 0.023,
+    'Novo Nordisk': 0.022,
+    AstraZeneca: 0.02,
+    Nestlé: 0.019,
+    Roche: 0.019,
+    Novartis: 0.019,
+    LVMH: 0.015,
     Allianz: 0.011,
     'Münchener Rück': 0.007,
   },
@@ -454,7 +481,8 @@ function stockProfile(
 
 export function classifySecurityLookThrough(
   holding: SecurityHolding,
-  override?: LookThroughOverride
+  override?: LookThroughOverride,
+  liveCache?: Record<string, LiveEtfData>
 ): SecurityLookThroughProfile {
   if (override) {
     return {
@@ -471,7 +499,40 @@ export function classifySecurityLookThrough(
   const name = holding.security.name ?? '';
   const upper = name.toUpperCase();
 
-  // 1. Exact ISIN match
+  // 0. Fresh Live ETF data from IndexedDB cache (fetched via /api/etf-info)
+  const live = isin && liveCache ? liveCache[isin] : undefined;
+  if (live) {
+    const topStocks: Record<string, number> = {};
+    for (const item of live.topHoldings) {
+      const canonical = canonicalizeCompanyName(item.name, item.isin);
+      topStocks[canonical] = (topStocks[canonical] ?? 0) + item.weight;
+    }
+    const fallback = ISIN_PROFILES[isin];
+    return {
+      source: 'live',
+      label: `Live-ETF-Daten (${live.topHoldings.length} Top-Titel)`,
+      updatedAt: live.updatedAt,
+      assetClass:
+        Object.keys(live.assetClass).length > 0
+          ? live.assetClass
+          : fallback?.assetClass ?? { 'Aktien (ETFs)': 1 },
+      regions:
+        Object.keys(live.regions).length > 0
+          ? live.regions
+          : fallback?.regions ?? { 'USA / Nordamerika': 1 },
+      currencies:
+        Object.keys(live.currencies).length > 0
+          ? live.currencies
+          : fallback?.currencies ?? { USD: 1 },
+      sectors:
+        Object.keys(live.sectors).length > 0
+          ? live.sectors
+          : fallback?.sectors ?? { 'IT & Technologie': 1 },
+      topStocks: Object.keys(topStocks).length > 0 ? topStocks : fallback?.topStocks,
+    };
+  }
+
+  // 1. Exact ISIN match (offline baseline)
   if (isin && ISIN_PROFILES[isin]) {
     return { source: 'isin', ...ISIN_PROFILES[isin] };
   }
@@ -629,7 +690,8 @@ const BUCKET_COLORS: Record<string, string> = {
 export function computeLookThroughReport(
   holdings: SecurityHolding[],
   accounts: AccountBalance[],
-  overrides: Record<string, LookThroughOverride> = {}
+  overrides: Record<string, LookThroughOverride> = {},
+  liveCache: Record<string, LiveEtfData> = {}
 ): LookThroughReport {
   const assetAcc = new Map<string, number>();
   const regionAcc = new Map<string, number>();
@@ -657,7 +719,7 @@ export function computeLookThroughReport(
     if (val <= 0.01) continue;
     securitiesValue += val;
 
-    const profile = classifySecurityLookThrough(h, overrides[h.security.uuid]);
+    const profile = classifySecurityLookThrough(h, overrides[h.security.uuid], liveCache);
     if (profile.source !== 'heuristic') coveredValue += val;
 
     classifiedHoldings.push({
@@ -691,10 +753,11 @@ export function computeLookThroughReport(
       }
     }
 
-    // Track company overlaps
+    // Track company overlaps (canonicalized across direct stocks & live ETF holdings)
     if (profile.topStocks) {
       const isDirectStock = (profile.assetClass['Einzelaktien'] ?? 0) >= 0.99;
-      for (const [company, weight] of Object.entries(profile.topStocks)) {
+      for (const [rawCompany, weight] of Object.entries(profile.topStocks)) {
+        const company = canonicalizeCompanyName(rawCompany, isDirectStock ? h.security.isin : undefined);
         let entry = overlapMap.get(company);
         if (!entry) {
           entry = { directValue: 0, indirectValue: 0, sources: new Set() };

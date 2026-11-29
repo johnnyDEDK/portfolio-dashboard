@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
-import { ChevronDown, ChevronUp, Layers, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+} from 'lucide-react';
+import type { LiveEtfData } from '../domain/etfDataMapper';
+import {
+  classifySecurityLookThrough,
   computeLookThroughReport,
   type AssetBucket,
   type CurrencyBucket,
@@ -11,12 +22,13 @@ import {
   type SectorBucket,
 } from '../domain/lookthrough';
 import type { PortfolioSnapshot } from '../domain/types';
-import { formatCurrency, formatPercent } from '../components/Formatters';
+import { formatCurrency, formatPercent, formatShortDate } from '../components/Formatters';
 import { InfoTip } from '../components/InfoTip';
 import { KpiCard } from '../components/KpiCard';
 import { loadPref, savePref } from '../storage/db';
 
 const OVERRIDES_KEY = 'lookthrough_overrides_v1';
+const LIVE_ETF_CACHE_KEY = 'live_etf_cache_v1';
 
 const ASSET_OPTIONS: AssetBucket[] = [
   'Aktien (ETFs)',
@@ -66,6 +78,10 @@ interface LookThroughSectionProps {
 
 export function LookThroughSection({ snapshot, privacyMode }: LookThroughSectionProps) {
   const [overrides, setOverrides] = useState<Record<string, LookThroughOverride>>({});
+  const [liveCache, setLiveCache] = useState<Record<string, LiveEtfData>>({});
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshProgress, setRefreshProgress] = useState<{ done: number; total: number } | null>(null);
+  const [refreshStatus, setRefreshStatus] = useState<string | null>(null);
   const [showAllOverlaps, setShowAllOverlaps] = useState(false);
   const [showInspector, setShowInspector] = useState(false);
   const [showAllInspector, setShowAllInspector] = useState(false);
@@ -73,11 +89,100 @@ export function LookThroughSection({ snapshot, privacyMode }: LookThroughSection
 
   useEffect(() => {
     void loadPref<Record<string, LookThroughOverride>>(OVERRIDES_KEY, {}).then(setOverrides);
+    void loadPref<Record<string, LiveEtfData>>(LIVE_ETF_CACHE_KEY, {}).then(setLiveCache);
   }, []);
 
+  // Identify open ETF / fund holdings that have an ISIN eligible for live extraETF lookup
+  const etfIsins = useMemo(() => {
+    const isins: string[] = [];
+    for (const h of snapshot.holdings) {
+      const isin = h.security.isin?.trim().toUpperCase();
+      if (!isin || !/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)) continue;
+      const base = classifySecurityLookThrough(h);
+      const isFund =
+        (base.assetClass['Aktien (ETFs)'] ?? 0) > 0 ||
+        (base.assetClass['Immobilien (REITs)'] ?? 0) > 0 ||
+        (base.assetClass['Anleihen'] ?? 0) > 0;
+      if (isFund) isins.push(isin);
+    }
+    return Array.from(new Set(isins));
+  }, [snapshot.holdings]);
+
+  const liveMatchedCount = useMemo(
+    () => etfIsins.filter((isin) => Boolean(liveCache[isin])).length,
+    [etfIsins, liveCache]
+  );
+
+  const latestLiveDate = useMemo(() => {
+    let best = '';
+    for (const isin of etfIsins) {
+      const d = liveCache[isin]?.updatedAt;
+      if (d && d > best) best = d;
+    }
+    return best || null;
+  }, [etfIsins, liveCache]);
+
+  const handleRefreshLiveEtfs = async () => {
+    if (etfIsins.length === 0 || refreshing) return;
+    setRefreshing(true);
+    setRefreshStatus(null);
+    setRefreshProgress({ done: 0, total: etfIsins.length });
+
+    const nextCache: Record<string, LiveEtfData> = { ...liveCache };
+    let okCount = 0;
+    let failCount = 0;
+    let done = 0;
+
+    // Fetch in concurrent batches of 4 for speed without hammering upstream
+    const batchSize = 4;
+    for (let i = 0; i < etfIsins.length; i += batchSize) {
+      const batch = etfIsins.slice(i, i + batchSize);
+      await Promise.all(
+        batch.map(async (isin) => {
+          try {
+            const resp = await fetch(`/api/etf-info?isin=${encodeURIComponent(isin)}`);
+            if (resp.ok) {
+              const data = (await resp.json()) as LiveEtfData;
+              if (data && data.isin) {
+                nextCache[isin] = data;
+                okCount++;
+              } else {
+                failCount++;
+              }
+            } else {
+              failCount++;
+            }
+          } catch {
+            failCount++;
+          } finally {
+            done++;
+            setRefreshProgress({ done, total: etfIsins.length });
+          }
+        })
+      );
+    }
+
+    setLiveCache(nextCache);
+    await savePref(LIVE_ETF_CACHE_KEY, nextCache);
+    setRefreshing(false);
+    setRefreshProgress(null);
+
+    if (okCount > 0) {
+      setRefreshStatus(
+        `${okCount} von ${etfIsins.length} ETFs live aktualisiert${
+          failCount > 0 ? ` (${failCount} nutzen Offline-Profil)` : ''
+        }.`
+      );
+    } else {
+      setRefreshStatus(
+        'Live-Abruf nicht erreichbar (offline oder API blockiert) — Offline-Profile bleiben aktiv.'
+      );
+    }
+  };
+
   const report = useMemo(
-    () => computeLookThroughReport(snapshot.holdings, snapshot.accounts, overrides),
-    [snapshot.holdings, snapshot.accounts, overrides]
+    () => computeLookThroughReport(snapshot.holdings, snapshot.accounts, overrides, liveCache),
+    [snapshot.holdings, snapshot.accounts, overrides, liveCache]
   );
 
   const ccy = snapshot.baseCurrency;
@@ -102,6 +207,55 @@ export function LookThroughSection({ snapshot, privacyMode }: LookThroughSection
 
   return (
     <div className="space-y-4">
+      {/* Live ETF Look-Through Update Bar */}
+      {etfIsins.length > 0 && (
+        <section className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-100">
+              {liveMatchedCount > 0 ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <Layers className="w-4 h-4 text-indigo-400 shrink-0" />
+              )}
+              <span>
+                {liveMatchedCount > 0
+                  ? `${liveMatchedCount} / ${etfIsins.length} ETFs mit Live-Daten${
+                      latestLiveDate ? ` (Stand ${formatShortDate(latestLiveDate)})` : ''
+                    }`
+                  : `Offline-Schätzwerte aktiv (${etfIsins.length} ETFs)`}
+              </span>
+              <InfoTip
+                title="Live ETF-Daten aktualisieren (Datenschutzsicher)"
+                body="Ruft aktuelle Top-10-Holdings, Länder-, Währungs- und Sektor-Gewichte deiner ETFs über /api/etf-info (extraETF) ab und speichert sie lokal im Browser (IndexedDB). Es werden ausschließlich öffentliche ISINs übertragen — niemals deine Beträge, Stückzahlen oder Depotdaten."
+              />
+            </div>
+            <p className="text-[11px] text-slate-400">
+              {refreshStatus ??
+                'Aktualisiere die ETF-Zusammensetzung on-the-fly für exakte Top-Einzeltitel (inkl. TSMC, Broadcom, ASML etc.), Länder & Sektoren.'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void handleRefreshLiveEtfs()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white text-xs font-bold shrink-0 transition-colors"
+          >
+            {refreshing ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {refreshProgress ? `${refreshProgress.done} / ${refreshProgress.total} ETFs…` : 'Lädt…'}
+              </>
+            ) : (
+              <>
+                <RefreshCw className="w-3.5 h-3.5" />
+                ETF-Daten live aktualisieren
+              </>
+            )}
+          </button>
+        </section>
+      )}
+
       {/* Top KPI Summary */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <KpiCard
@@ -326,8 +480,10 @@ export function LookThroughSection({ snapshot, privacyMode }: LookThroughSection
               const isEditing = editingUuid === item.securityUuid;
               const currentOverride = overrides[item.securityUuid];
               const badgeColor =
-                item.profile.source === 'manual'
-                  ? 'bg-emerald-500/15 text-emerald-300'
+                item.profile.source === 'live'
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                  : item.profile.source === 'manual'
+                  ? 'bg-teal-500/15 text-teal-300'
                   : item.profile.source === 'isin'
                   ? 'bg-indigo-500/15 text-indigo-300'
                   : item.profile.source === 'index'
@@ -348,12 +504,14 @@ export function LookThroughSection({ snapshot, privacyMode }: LookThroughSection
                       <div className="font-semibold text-slate-100 truncate">{item.name}</div>
                       <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
                         <span className={`px-1.5 py-0.5 rounded font-semibold text-[10px] ${badgeColor}`}>
-                          {item.profile.source === 'manual'
+                          {item.profile.source === 'live'
+                            ? `Live${item.profile.updatedAt ? ` · ${formatShortDate(item.profile.updatedAt)}` : ''}`
+                            : item.profile.source === 'manual'
                             ? 'Manuell'
                             : item.profile.source === 'isin'
-                            ? 'ISIN-Profil'
+                            ? 'ISIN-Offline'
                             : item.profile.source === 'index'
-                            ? 'Index-Profil'
+                            ? 'Index-Offline'
                             : 'Heuristik'}
                         </span>
                         <span className="truncate">{item.profile.label}</span>
