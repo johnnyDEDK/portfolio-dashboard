@@ -215,6 +215,168 @@ export function mapTradingViewRow(
 }
 
 /**
+ * Well-known primary stock ticker lookup by ISIN so German/EU broker tickers
+ * (e.g. AMZ.TG, 5Q5.DE, FOO.DE, 931.BE, ASME.DE) resolve instantaneously without any proxy search.
+ */
+const PRIMARY_TICKER_BY_ISIN: Record<string, string> = {
+  US0231351067: 'AMZN',
+  US8334451098: 'SNOW',
+  US60937P1066: 'MDB',
+  US90138F1021: 'TWLO',
+  US67066G1040: 'NVDA',
+  US79466L3024: 'CRM',
+  US81141R1005: 'SE',
+  DE000BAY0017: 'BAYN',
+  NL0010273215: 'ASML',
+  US0378331005: 'AAPL',
+  US5949181045: 'MSFT',
+  US02079K1079: 'GOOGL',
+  US02079K3059: 'GOOG',
+  US30303M1027: 'META',
+  US88160R1014: 'TSLA',
+  US11135F1012: 'AVGO',
+  US5324571083: 'LLY',
+  US0846707026: 'BRK.B',
+  US46625H1005: 'JPM',
+  US38141G1040: 'GS',
+  US92826C8394: 'V',
+  US57636Q1040: 'MA',
+  US65339F1012: 'NEE',
+  US46120E6023: 'ISRG',
+  US4592001014: 'IBM',
+  US8740391003: 'TSM',
+  TW0002330008: 'TSM',
+  DE0007164600: 'SAP',
+  DE0008404005: 'ALV',
+  DE0008430026: 'MUV2',
+  DE0007236101: 'SIE',
+  DE0007030009: 'RHM',
+  DE000A0D9PT0: 'MTX',
+  DK0062498333: 'NOVO_B',
+  US6701002056: 'NVO',
+  FR0000121014: 'MC',
+  CH0038863350: 'NESN',
+  US64110L1061: 'NFLX',
+  US00724F1012: 'ADBE',
+  US0079031078: 'AMD',
+  US69608A1088: 'PLTR',
+  US22788C1053: 'CRWD',
+  US23804L1035: 'DDOG',
+  US18915M1071: 'NET',
+  US6974351057: 'PANW',
+  US81762P1021: 'NOW',
+  US82509L1076: 'SHOP',
+  US8522341036: 'XYZ',
+  US90353T1007: 'UBER',
+  US0090661010: 'ABNB',
+  US83406F1021: 'SPOT',
+  US2561631068: 'DOCU',
+  US6792951054: 'OKTA',
+  US22160K1051: 'COST',
+  US9311421039: 'WMT',
+  US1912161007: 'KO',
+  US7134481081: 'PEP',
+  US4781601046: 'JNJ',
+  US91324P1021: 'UNH',
+};
+
+export function getKnownPrimaryTicker(isin?: string, ticker?: string): string | null {
+  const cleanIsin = isin?.trim().toUpperCase();
+  if (cleanIsin && PRIMARY_TICKER_BY_ISIN[cleanIsin]) {
+    return PRIMARY_TICKER_BY_ISIN[cleanIsin];
+  }
+  const cleanTicker = ticker?.trim().toUpperCase() || '';
+  // Direct US ticker without regional German/EU exchange suffix (e.g. NVDA, MDB, AAPL, MSFT)
+  if (/^[A-Z]{1,5}$/.test(cleanTicker)) {
+    return cleanTicker;
+  }
+  // Xetra primary German stocks (e.g. BAYN.DE, SAP.DE, ALV.DE) when 3-4 letters (not German numeric WKN-like codes like 5Q5.DE or 931.BE)
+  if (/^[A-Z]{3,4}\.DE$/.test(cleanTicker)) {
+    return cleanTicker.split('.')[0];
+  }
+  return null;
+}
+
+/**
+ * Cleans German broker security names (e.g. "SNOWFLAKE INC. A DL-,0001", "SEA LTD CL.A(ADR)/1",
+ * "ASML HOLDING EO -,09", "TWILIO INC.") into clean TradingView description search terms.
+ */
+export function buildCleanCompanySearchTerm(name: string): string {
+  const cleaned = name
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b(DL|EO|SF|NK|O\.?N\.?|CL\.?[A-Z]|ADR|UCITS|ETF|ACC|DIST|DEO|AEO)[-,.\d/]*\b/gi, ' ')
+    .replace(/\bLTD\.?\b/gi, 'Limited')
+    .replace(/\b(INC|CORP|CORPORATION|HOLDING|HOLDINGS|GROUP|AG|SE|NV|SA|PLC|CO)\b\.?/gi, ' ')
+    .replace(/[,/]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Take first 1–2 meaningful tokens (keep "Limited" if first word is short like "Sea")
+  const tokens = cleaned.split(' ').filter((w) => w.length >= 2);
+  if (tokens.length === 0) return name.trim().slice(0, 20);
+  if (tokens[0].length <= 4 && tokens.length >= 2) {
+    return `${tokens[0]} ${tokens[1]}`;
+  }
+  return tokens[0];
+}
+
+/**
+ * Picks the best primary row from a TradingView Scanner description-match result
+ * by strongly prioritizing exact word/prefix matches over accidental substring hits
+ * (e.g. "Sea Limited" beats "Lam Research" and "Seagate").
+ */
+export function pickBestTradingViewDescriptionRow(
+  rows: Array<{ s?: string; d?: unknown[] }>,
+  originalName: string,
+  searchTerm: string
+): { s?: string; d?: unknown[] } | null {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+
+  const termLower = searchTerm.toLowerCase().trim();
+  const firstWord = termLower.split(/\s+/)[0] || termLower;
+  const wordRegex = new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+  const origWords = originalName
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !['inc', 'corp', 'ltd', 'adr', 'class', 'holding'].includes(w));
+
+  const scored = rows
+    .filter((r) => Array.isArray(r.d) && r.d.length >= 8)
+    .map((r) => {
+      const d = r.d!;
+      const desc = String(d[1] || '');
+      const descLower = desc.toLowerCase();
+      const ex = String(d[2] || '').toUpperCase();
+      const mcap = numOrNull(d[7]) ?? 0;
+
+      let score = Math.log10(Math.max(1, mcap)) * 6;
+      if (descLower.startsWith(termLower)) score += 90;
+      else if (descLower.startsWith(firstWord + ' ') || descLower.startsWith(firstWord + ',') || descLower.startsWith(firstWord + '.')) {
+        score += 75;
+      } else if (wordRegex.test(desc)) {
+        score += 45;
+      } else {
+        // Pure substring hit (e.g. "Research" matching "sea") -> heavy penalty
+        score -= 60;
+      }
+
+      for (const w of origWords) {
+        if (descLower.includes(w)) score += 10;
+      }
+      if (['NASDAQ', 'NYSE', 'EURONEXT', 'XETR', 'SWB', 'LSE', 'SIX', 'OMX'].includes(ex)) {
+        score += 20;
+      }
+      if (d[27] != null) score += 12; // has analyst price target
+      return { r, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  if (!scored[0] || scored[0].score < 35) return null;
+  return scored[0].r;
+}
+
+/**
  * Picks the best primary row from a TradingView Scanner response array for a target base ticker.
  */
 export function pickBestTradingViewRow(

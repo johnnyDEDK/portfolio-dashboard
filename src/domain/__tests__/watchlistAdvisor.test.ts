@@ -5,7 +5,10 @@ import { parsePortfolioBinary } from '../../parser/portfolioParser';
 import { buildPortfolioSnapshot } from '../engine';
 import { evaluateWatchlist, getFundamentalsKey } from '../watchlistAdvisor';
 import {
+  buildCleanCompanySearchTerm,
+  getKnownPrimaryTicker,
   mapTradingViewRow,
+  pickBestTradingViewDescriptionRow,
   pickPrimaryYahooQuote,
   type SecurityFundamentals,
 } from '../fundamentalsMapper';
@@ -14,6 +17,26 @@ const foundPortfolio = readdirSync(process.cwd()).find((f) => f.endsWith('.portf
 const SAMPLE_FILE = foundPortfolio ? resolve(process.cwd(), foundPortfolio) : '';
 
 describe('Watchlist Investment Research Advisor', () => {
+  it('cleans broker security names and picks exact TradingView matches over substring hits', () => {
+    expect(buildCleanCompanySearchTerm('TWILIO INC.').toUpperCase()).toBe('TWILIO');
+    expect(buildCleanCompanySearchTerm('SNOWFLAKE INC. A DL-,0001').toUpperCase()).toBe('SNOWFLAKE');
+    expect(buildCleanCompanySearchTerm('SEA LTD CL.A(ADR)/1').toUpperCase()).toBe('SEA LIMITED');
+    expect(getKnownPrimaryTicker('US8334451098', '5Q5.DE')).toBe('SNOW');
+    expect(getKnownPrimaryTicker('US81141R1005', '931.BE')).toBe('SE');
+    expect(getKnownPrimaryTicker(undefined, 'TWH.MU')).toBeNull();
+
+    const best = pickBestTradingViewDescriptionRow(
+      [
+        { s: 'NASDAQ:LRCX', d: ['LRCX', 'Lam Research Corporation', 'NASDAQ', 'USD', '', '', 192, 240e9] },
+        { s: 'NASDAQ:STX', d: ['STX', 'Seagate Technology Holdings', 'NASDAQ', 'USD', '', '', 509, 116e9] },
+        { s: 'NYSE:SE', d: ['SE', 'Sea Limited Sponsored ADR Class A', 'NYSE', 'USD', '', '', 69, 41e9] },
+      ],
+      'SEA LTD CL.A(ADR)/1',
+      'Sea Limited'
+    );
+    expect(best?.s).toBe('NYSE:SE');
+  });
+
   it('resolves primary Yahoo quote symbol from ISIN search results', () => {
     const best = pickPrimaryYahooQuote({
       quotes: [

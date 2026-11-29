@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import type { PortfolioSnapshot } from '../domain/types';
 import type { SecurityFundamentals } from '../domain/fundamentalsMapper';
+import { fetchWatchlistFundamentalsBatch } from '../domain/fundamentalsClient';
 import type { LiveEtfData } from '../domain/etfDataMapper';
 import {
   evaluateWatchlist,
@@ -145,61 +146,33 @@ export function WatchlistDashboard({ snapshot, privacyMode }: WatchlistDashboard
     setFundStatus(null);
     setFundProgress({ done: 0, total: activeSecurities.length });
 
-    const nextMap: Record<string, SecurityFundamentals> = { ...fundamentalsMap };
-    let ok = 0;
-    let fail = 0;
-    let done = 0;
-
-    // Fetch in concurrent batches of 3
-    const batchSize = 3;
-    for (let i = 0; i < activeSecurities.length; i += batchSize) {
-      const batch = activeSecurities.slice(i, i + batchSize);
-      await Promise.all(
-        batch.map(async (sec) => {
-          const key = getFundamentalsKey(sec);
-          try {
-            const params = new URLSearchParams();
-            if (sec.isin) params.set('isin', sec.isin);
-            if (sec.tickerSymbol) params.set('ticker', sec.tickerSymbol);
-            params.set('name', sec.name);
-            const resp = await fetch(`/api/fundamentals?${params.toString()}`);
-            const ct = resp.headers.get('content-type') || '';
-            if (resp.ok && ct.includes('json')) {
-              const data = (await resp.json()) as SecurityFundamentals;
-              if (data && data.symbol) {
-                nextMap[key] = { ...data, key };
-                ok++;
-              } else {
-                fail++;
-              }
-            } else {
-              fail++;
-            }
-          } catch {
-            fail++;
-          } finally {
-            done++;
-            setFundProgress({ done, total: activeSecurities.length });
-          }
-        })
+    try {
+      const { results, okCount, failCount } = await fetchWatchlistFundamentalsBatch(
+        activeSecurities,
+        setFundProgress
       );
-    }
 
-    setFundamentalsMap(nextMap);
-    await savePref(FUNDAMENTALS_CACHE_KEY, nextMap);
-    setLoadingFund(false);
-    setFundProgress(null);
+      const nextMap: Record<string, SecurityFundamentals> = {
+        ...fundamentalsMap,
+        ...results,
+      };
+      setFundamentalsMap(nextMap);
+      await savePref(FUNDAMENTALS_CACHE_KEY, nextMap);
 
-    if (ok > 0) {
-      setFundStatus(
-        `${ok} von ${activeSecurities.length} Titeln mit aktuellen Fundamentaldaten & Analystenzielen aktualisiert${
-          fail > 0 ? ` (${fail} ohne Daten)` : ''
-        }.`
-      );
-    } else {
-      setFundStatus(
-        'Fundamentaldaten-API aktuell nicht erreichbar — Technische Analyse & Depot-Fit bleiben voll aktiv.'
-      );
+      if (okCount > 0) {
+        setFundStatus(
+          `${okCount} von ${activeSecurities.length} Titeln mit aktuellen Fundamentaldaten & Analystenzielen aktualisiert${
+            failCount > 0 ? ` (${failCount} ohne Daten)` : ''
+          }.`
+        );
+      } else {
+        setFundStatus(
+          'Fundamentaldaten aktuell nicht erreichbar (offline oder blockiert) — Technische Analyse & Depot-Fit bleiben voll aktiv.'
+        );
+      }
+    } finally {
+      setLoadingFund(false);
+      setFundProgress(null);
     }
   }, [activeSecurities, fundamentalsMap, loadingFund]);
 
