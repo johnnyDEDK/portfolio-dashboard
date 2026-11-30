@@ -15,6 +15,7 @@ import {
   Activity,
   RotateCcw,
   Binoculars,
+  Sparkles,
 } from 'lucide-react';
 import { parsePortfolioBinary } from './parser/portfolioParser';
 import { buildPortfolioSnapshot } from './domain/engine';
@@ -48,6 +49,7 @@ import { AllocationDashboard } from './dashboards/AllocationDashboard';
 import { DividendsDashboard } from './dashboards/DividendsDashboard';
 import { CustomDashboards, DEFAULT_CUSTOM_DASHBOARDS } from './dashboards/CustomDashboards';
 import { ImportModal } from './components/ImportModal';
+import { AiExportModal } from './components/AiExportModal';
 
 type NavTab = 'overview' | 'holdings' | 'watchlist' | 'benchmark' | 'analytics' | 'allocation' | 'dividends' | 'custom';
 
@@ -87,6 +89,7 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [aiExportOpen, setAiExportOpen] = useState(false);
   const [customDashboards, setCustomDashboards] = useState<CustomDashboardConfig[]>(
     DEFAULT_CUSTOM_DASHBOARDS
   );
@@ -339,6 +342,18 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {snapshot && (
+              <button
+                type="button"
+                onClick={() => setAiExportOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 text-xs font-semibold transition-colors"
+                title="Alle berechneten Dashboard-Daten für LLM / AI-Agent exportieren (.md / .json)"
+                aria-label="AI / LLM Export öffnen"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span className="hidden sm:inline">AI Export</span>
+              </button>
+            )}
             {snapshot && (
               <button
                 type="button"
@@ -600,6 +615,18 @@ export function App() {
         onLoadBuffer={loadFromBuffer}
         hasLoadedData={snapshot !== null}
       />
+
+      {/* AI / LLM Context Export Modal */}
+      {snapshot && (
+        <AiExportModal
+          open={aiExportOpen}
+          onClose={() => setAiExportOpen(false)}
+          snapshot={snapshot}
+          fileName={meta?.fileName}
+          liveQuotesActive={Boolean(quoteOverlay)}
+          defaultAnonymize={privacyMode}
+        />
+      )}
     </div>
   );
 }
