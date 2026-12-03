@@ -49,6 +49,7 @@ import { InfoTip } from '../components/InfoTip';
 import {
   ChartRangeSlider,
   ChartZoomToolbar,
+  ZoomableChartBox,
   useChartZoom,
 } from '../components/ChartZoomControls';
 import { KpiCard } from '../components/KpiCard';
@@ -272,7 +273,7 @@ function RiskSection({
           </div>
           <ChartZoomToolbar zoom={ddZoom} />
         </div>
-        <div className="h-52 sm:h-60 w-full">
+        <ZoomableChartBox zoom={ddZoom} className="h-52 sm:h-60 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={ddZoom.slicedData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
               <defs>
@@ -291,7 +292,7 @@ function RiskSection({
                 minTickGap={36}
               />
               <YAxis
-                domain={[ddZoom.yDomain[0], 0]}
+                domain={ddZoom.isYZoomed ? ddZoom.yDomain : [ddZoom.yDomain[0], 0]}
                 allowDataOverflow
                 tick={{ fill: '#64748b', fontSize: 11 }}
                 tickLine={false}
@@ -315,7 +316,7 @@ function RiskSection({
               />
             </AreaChart>
           </ResponsiveContainer>
-        </div>
+        </ZoomableChartBox>
         <ChartRangeSlider zoom={ddZoom} data={r.underwaterSeries} />
       </section>
 

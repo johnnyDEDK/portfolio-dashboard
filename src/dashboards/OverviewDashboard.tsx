@@ -16,6 +16,7 @@ import { InfoTip } from '../components/InfoTip';
 import {
   ChartRangeSlider,
   ChartZoomToolbar,
+  ZoomableChartBox,
   useChartZoom,
 } from '../components/ChartZoomControls';
 import { KpiCard } from '../components/KpiCard';
@@ -129,7 +130,7 @@ export function OverviewDashboard({
         </div>
 
         {/* Main Chart */}
-        <div className="h-56 sm:h-72 w-full pt-1">
+        <ZoomableChartBox zoom={mainZoom} className="h-56 sm:h-72 w-full pt-1">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={mainZoom.slicedData} margin={{ top: 8, right: 8, left: -4, bottom: 0 }}>
               <defs>
@@ -217,7 +218,7 @@ export function OverviewDashboard({
               )}
             </ComposedChart>
           </ResponsiveContainer>
-        </div>
+        </ZoomableChartBox>
         <ChartRangeSlider zoom={mainZoom} data={perf.timeSeries} />
       </section>
 

@@ -20,6 +20,7 @@ import { InfoTip } from '../components/InfoTip';
 import {
   ChartRangeSlider,
   ChartZoomToolbar,
+  ZoomableChartBox,
   useChartZoom,
 } from '../components/ChartZoomControls';
 import { TimeRangeSelector } from '../components/TimeRangeSelector';
@@ -296,7 +297,7 @@ export function BenchmarkDashboard({
         <div className="flex justify-end">
           <ChartZoomToolbar zoom={benchZoom} />
         </div>
-        <div className="h-64 sm:h-80 w-full pt-1">
+        <ZoomableChartBox zoom={benchZoom} className="h-64 sm:h-80 w-full pt-1">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={benchZoom.slicedData} margin={{ top: 8, right: 8, left: -2, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
@@ -370,7 +371,7 @@ export function BenchmarkDashboard({
               ))}
             </LineChart>
           </ResponsiveContainer>
-        </div>
+        </ZoomableChartBox>
         <ChartRangeSlider zoom={benchZoom} data={chartData} />
       </section>
 

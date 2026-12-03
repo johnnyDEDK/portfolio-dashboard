@@ -89,6 +89,7 @@ import { InfoTip, type InfoTipContent } from '../components/InfoTip';
 import {
   ChartRangeSlider,
   ChartZoomToolbar,
+  ZoomableChartBox,
   useChartZoom,
 } from '../components/ChartZoomControls';
 import { KpiCard } from '../components/KpiCard';
@@ -2381,7 +2382,7 @@ function SecurityResearchSheet({
                   <ChartZoomToolbar zoom={techChartZoom} compact />
                 </div>
               </div>
-              <div className="h-48 sm:h-52 w-full">
+              <ZoomableChartBox zoom={techChartZoom} className="h-48 sm:h-52 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart
                     data={techChartZoom.slicedData}
@@ -2449,7 +2450,7 @@ function SecurityResearchSheet({
                     />
                   </ComposedChart>
                 </ResponsiveContainer>
-              </div>
+              </ZoomableChartBox>
               <ChartRangeSlider zoom={techChartZoom} data={t.chartSeries} />
             </div>
           )}

@@ -19,7 +19,7 @@ import {
   formatShortDate,
 } from './Formatters';
 import { InfoTip } from './InfoTip';
-import { ChartRangeSlider, ChartZoomToolbar, useChartZoom } from './ChartZoomControls';
+import { ChartRangeSlider, ChartZoomToolbar, ZoomableChartBox, useChartZoom } from './ChartZoomControls';
 
 interface SecurityDetailModalProps {
   holding: SecurityHolding | null;
@@ -269,7 +269,7 @@ export function SecurityDetailModal({
                   <ChartZoomToolbar zoom={secZoom} compact />
                 </div>
               </div>
-              <div className="h-56 w-full">
+              <ZoomableChartBox zoom={secZoom} className="h-56 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={secZoom.slicedData} margin={{ top: 8, right: 8, left: -6, bottom: 0 }}>
                     <defs>
@@ -347,7 +347,7 @@ export function SecurityDetailModal({
                     />
                   </ComposedChart>
                 </ResponsiveContainer>
-              </div>
+              </ZoomableChartBox>
               <ChartRangeSlider zoom={secZoom} data={chartData} />
             </section>
           ) : (
