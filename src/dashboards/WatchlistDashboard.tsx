@@ -61,6 +61,7 @@ import {
   scoreDrawdown,
   scoreEpsGrowth,
   scoreEvEbitda,
+  scoreEvToSales,
   scoreFcfMargin,
   scoreFcfYield,
   scoreGrossMargin,
@@ -70,9 +71,12 @@ import {
   scorePb,
   scorePe,
   scorePeg,
+  scorePiotroski,
   scorePs,
   scoreRelStrength,
   scoreRevenueGrowth,
+  scoreReverseDcf,
+  scoreRndToRevenue,
   scoreRoe,
   scoreRoic,
   scoreRsi14,
@@ -1992,11 +1996,16 @@ function SecurityResearchSheet({
                         <span>Reverse DCF</span>
                         <InfoTip
                           title="Eingepreistes 5J-Wachstum (Reverse DCF)"
-                          body="Berechnet, welches jährliche Gewinn-/FCF-Wachstum über die nächsten 5 Jahre bei 9,5 % Zielrendite im heutigen Kurs bereits eingepreist ist. Liegt es deutlich über der historischen 5J-CAGR, ist viel Optimismus eingepreist."
+                          body="Berechnet rückwärts aus dem aktuellen Kurs, welches jährliche Gewinn-/FCF-Wachstum über die nächsten 5 Jahre bei 9,5 % Zielrendite bereits eingepreist ist."
+                          formula="Kurs = ∑ FCF_t / (1 + 9,5 %)^t + Terminal Value"
+                          tip="Gut (grün): ≤ 4 % p.a. eingepreist oder deutlich unter der eigenen 5J-Umsatz-CAGR (hohe Sicherheitsmarge; negative Werte = Markt preist Schrumpfung ein). Vorsicht (rot): ≥ 20 % p.a. bzw. > +10 Pp. über der historischen CAGR — viel Optimismus eingepreist."
                         />
                       </div>
-                      <div className="text-xs font-bold text-slate-100 mt-0.5">
-                        {ev.impliedGrowth5YPct != null ? `${formatPercent(ev.impliedGrowth5YPct)} p.a.` : '–'}
+                      <div className="text-xs font-bold mt-0.5">
+                        <ColoredVal
+                          text={ev.impliedGrowth5YPct != null ? `${formatPercent(ev.impliedGrowth5YPct)} p.a.` : '–'}
+                          score={scoreReverseDcf(ev.impliedGrowth5YPct, f?.revenueCagr5YPct)}
+                        />
                       </div>
                     </div>
                     <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
@@ -2004,13 +2013,18 @@ function SecurityResearchSheet({
                         <span>Fwd / TTM KGV</span>
                         <InfoTip
                           title="Forward-KGV (FY+1) vs. TTM-KGV"
-                          body="Vergleicht das erwartete KGV für das nächste Geschäftsjahr (Analystenkonsens) mit dem rückwärtsgewandten 12M-KGV. Liegt das Forward-KGV deutlich unter dem TTM-KGV, erwarten Analysten starkes Gewinnwachstum; liegt es deutlich darüber (> +25 %), warnt das System vor einer Gewinn-Klippe."
+                          body="Vergleicht das erwartete KGV für das nächste Geschäftsjahr (Analystenkonsens) mit dem rückwärtsgewandten 12M-KGV. Beide Werte werden nach dem Branchen-Archetyp farblich bewertet."
+                          formula="Fwd KGV = Aktueller Kurs ÷ erwartetes EPS (FY+1)"
+                          tip="Gut (grün): Fwd KGV deutlich niedriger als TTM KGV (Gewinnbeschleunigung) und unter Branchen-Median (z. B. < 12x Finanzen, < 18x Compounder, < 28x High-Growth). Schlecht (rot): Fwd KGV > +25 % über TTM KGV (Gewinn-Klippe) oder extrem hoch."
                         />
                       </div>
-                      <div className="text-xs font-bold text-slate-100 mt-0.5">
-                        {f?.peForward != null ? `${fmtNum(f.peForward, 1)}x` : '–'}
-                        <span className="text-slate-500 font-normal"> / </span>
-                        {f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
+                      <div className="text-xs font-bold mt-0.5">
+                        <MetricPair
+                          aText={f?.peForward != null ? `${fmtNum(f.peForward, 1)}x` : '–'}
+                          aScore={scorePe(f?.peForward, ev.isEtf, archId)}
+                          bText={f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
+                          bScore={scorePe(f?.peTtm, ev.isEtf, archId)}
+                        />
                       </div>
                     </div>
                     <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
@@ -2018,13 +2032,22 @@ function SecurityResearchSheet({
                         <span>Piotroski / 5J-CAGR</span>
                         <InfoTip
                           title="Piotroski F-Score & 5-Jahres-Umsatzwachstum"
-                          body="Der Piotroski F-Score (0–9) prüft 9 Bilanz-, Cashflow- und Profitabilitätstrends (≥ 7 stark, ≤ 2 Warnsignal). Daneben steht das durchschnittliche jährliche Umsatzwachstum der letzten 5 Jahre (5J-CAGR)."
+                          body="Der Piotroski F-Score (0–9) prüft 9 Bilanz-, Cashflow- und Profitabilitätstrends. Daneben steht das durchschnittliche jährliche Umsatzwachstum der letzten 5 Jahre (5J-CAGR)."
+                          tip="Piotroski: 7–9/9 = sehr stark (grün), 4–6/9 = solide/neutral (gelb), 0–2/9 = Warnsignal (rot). 5J-CAGR: > +12 % p.a. stark (grün), 0–6 % moderat (gelb), negativ = schrumpfend (rot)."
                         />
                       </div>
-                      <div className="text-xs font-bold text-slate-100 mt-0.5">
-                        {f?.piotroskiFScore != null ? `${f.piotroskiFScore}/9` : '–'}
-                        <span className="text-slate-500 font-normal"> · </span>
-                        {f?.revenueCagr5YPct != null ? formatPercent(f.revenueCagr5YPct) : '–'}
+                      <div className="text-xs font-bold mt-0.5">
+                        <span className="inline-flex items-center gap-1">
+                          <ColoredVal
+                            text={f?.piotroskiFScore != null ? `${f.piotroskiFScore}/9` : '–'}
+                            score={scorePiotroski(f?.piotroskiFScore)}
+                          />
+                          <span className="text-slate-500 font-normal">·</span>
+                          <ColoredVal
+                            text={f?.revenueCagr5YPct != null ? formatPercent(f.revenueCagr5YPct) : '–'}
+                            score={scoreRevenueGrowth(f?.revenueCagr5YPct, archId)}
+                          />
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -2501,6 +2524,7 @@ function SecurityResearchSheet({
                       title: 'Kurs-Gewinn-Verhältnis (KGV / P/E TTM)',
                       body: 'Verhältnis von aktuellem Aktienkurs zum Gewinn pro Aktie der letzten 12 Monate (Trailing Twelve Months). Die Farbskala passt sich automatisch an den Bewertungs-Archetyp an (z. B. enger bei Banken, Zyklus-Hoch-Dämpfer bei Zyklikern).',
                       formula: 'Aktienkurs ÷ Gewinn je Aktie (TTM)',
+                      tip: 'Günstig (grün): < 10x Finanzen, < 16x Standard/Compounder, < 28x High-Growth. Teuer (rot): > 22x Finanzen, > 50x Standard oder negativ (Verlust).',
                     }}
                   />
                   <MetricLine
@@ -2516,6 +2540,7 @@ function SecurityResearchSheet({
                       title: 'PEG-Ratio (Price/Earnings-to-Growth)',
                       body: 'Setzt das KGV ins Verhältnis zum Gewinnwachstum (GARP). Bei Zyklikern, Versorgern/REITs und ETFs strukturell nicht aussagekräftig und daher neutral gestellt.',
                       formula: 'KGV ÷ jährliches EPS-Wachstum (%)',
+                      tip: 'Günstig (grün): < 1,2 (Wachstum attraktiv bepreist). Fair (gelb): 1,5–2,0. Teuer (rot): > 2,5 oder negativ.',
                     }}
                   />
                   <MetricLine
@@ -2530,6 +2555,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'Enterprise Value / EBITDA',
                       body: 'Unternehmenswert (inkl. Schulden minus Cash) geteilt durch das operative Ergebnis vor Zinsen, Steuern und Abschreibungen. Bei Banken/Versicherern bilanziell nicht anwendbar (neutral).',
+                      tip: 'Günstig (grün): < 10x (Industrie/Zykliker) bzw. < 16x (Qualitäts-Compounder). Teuer (rot): > 28x.',
                     }}
                   />
                   <MetricLine
@@ -2549,6 +2575,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'KUV (Kurs-Umsatz) & KBV (Kurs-Buchwert)',
                       body: 'KUV ist primär für High-Growth/SaaS relevant (relativ zum Umsatzwachstum). KBV ist der zentrale Anker für Finanzwerte (relativ zum ROE bewertet), Zykliker und REITs/Versorger.',
+                      tip: 'KUV: < 3x günstig (grün), > 12x teuer (rot, außer bei Hypergrowth). KBV bei Banken/Versicherern: unter dem fairen KBV (ROE ÷ Eigenkapitalkosten) = günstig (grün).',
                     }}
                   />
                   <MetricLine
@@ -2564,6 +2591,7 @@ function SecurityResearchSheet({
                       title: 'Free-Cashflow-Rendite (FCF Yield)',
                       body: 'Frei verfügbarer Cashflow der letzten 12 Monate geteilt durch die Marktkapitalisierung. Bei Banken/Versicherern wegen operativer Einlagen-/Prämienflüsse nicht anwendbar.',
                       formula: 'Free Cash Flow (TTM) ÷ Marktkapitalisierung',
+                      tip: 'Stark (grün): > 5 % (attraktive freie Cash-Generierung). Mittel (gelb): 2–4 %. Schwach (rot): < 1 % oder negativ.',
                     }}
                   />
                   <MetricLine
@@ -2579,6 +2607,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'ROIC & ROE (Kapitalrenditen)',
                       body: 'ROIC misst die Verzinsung des gesamten eingesetzten Kapitals (zentral für Compounder & Industrie). Bei Banken & Versicherern ist stattdessen die Eigenkapitalrendite (ROE) der maßgebliche Qualitäts-Anker.',
+                      tip: 'Stark (grün): ROIC > 15 % bzw. ROE > 15 % (starkes Geschäftsmodell/Moat). Mittel (gelb): 8–12 %. Schwach (rot): < 6 % oder negativ.',
                     }}
                   />
                   <MetricLine
@@ -2598,6 +2627,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'Bruttomarge & Operative Marge',
                       body: 'Schwellenwerte passen sich automatisch an die Branche an (z. B. > 65 % bei Software vs. 20–40 % bei Zyklikern; bei Finanzwerten nicht anwendbar).',
+                      tip: 'Stark (grün): Bruttomarge > 60 % (Tech) bzw. > 35 % (Industrie) und Op. Marge > 20 %. Schwach (rot): Op. Marge < 5 % oder negativ.',
                     }}
                   />
                   <MetricLine
@@ -2618,6 +2648,7 @@ function SecurityResearchSheet({
                       title: 'FCF-Marge & Rule of 40',
                       body: 'Die Rule of 40 (Umsatzwachstum % + FCF-Marge %) wird ausschließlich für High-Growth-/SaaS-Aktien berechnet und bewertet — nicht für Banken, Versicherer, Versorger oder Zykliker.',
                       formula: 'Rule of 40 = Umsatzwachstum YoY (%) + FCF-Marge (%)',
+                      tip: 'FCF-Marge: > 20 % stark (grün), < 5 % schwach (rot). Rule of 40: ≥ 40 hervorragend (grün), 25–39 solide (gelb), < 20 schwach (rot).',
                     }}
                   />
                   <MetricLine
@@ -2633,6 +2664,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'Umsatz- & Gewinnwachstum (YoY)',
                       body: 'Veränderung von Jahresumsatz und verwässertem EPS (TTM). Reife Branchen (Finanzen, Versorger, Defensiv) werden nicht für moderates 4–10%-Wachstum abgestraft; Zykliker-Spitzen (> 65 %) werden gedämpft.',
+                      tip: 'Stark (grün): > +12 % Umsatz- bzw. > +15 % EPS-Wachstum. Schwach (rot): schrumpfend (< 0 %).',
                     }}
                   />
                   <MetricLine
@@ -2654,6 +2686,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'Verschuldungsgrad & Liquidität',
                       body: 'Bei Banken & Versicherern sind Debt/Equity und Current Ratio wegen Kundeneinlagen/Rückstellungen nicht anwendbar (neutral). Bei Versorgern & REITs ist höheres D/E (0,8–2,0) strukturell normal.',
+                      tip: 'Debt/Equity: < 0,6 konservativ (grün), > 2,0 hoch (rot). Current Ratio: > 1,5 komfortabel (grün), < 1,0 angespannt (rot).',
                     }}
                   />
                   <MetricLine
@@ -2678,35 +2711,46 @@ function SecurityResearchSheet({
                       body: ev.isEtf
                         ? 'TER (Total Expense Ratio) sind die laufenden jährlichen Fondskosten; daneben die aktuelle Ausschüttungsrendite.'
                         : 'Aktuelle jährliche Dividende im Verhältnis zum Aktienkurs. Primäre Kennzahl bei Finanzwerten, Versorgern/REITs und Defensivtiteln; bei Wachstumsaktien neutral.',
+                      tip: ev.isEtf
+                        ? 'TER: ≤ 0,20 % sehr günstig (grün), 0,25–0,45 % mittel (gelb), > 0,60 % teuer (rot).'
+                        : 'Bei Dividendentiteln sind 2,5–6,0 % attraktiv (grün); extrem hohe Renditen (> 9 %) können auf eine drohende Dividendenkürzung hindeuten.',
                     }}
                   />
                   {!ev.isEtf && (f?.evToSalesForward != null || f?.revenueGrowthForwardPct != null) && (
                     <MetricLine
                       label="Fwd EV/Sales / Umsatz"
                       value={
-                        <span className="inline-flex items-center gap-1 text-slate-200">
-                          <span>{f?.evToSalesForward != null ? `${fmtNum(f.evToSalesForward, 1)}x` : '–'}</span>
-                          <span className="text-slate-600">/</span>
-                          <span>
-                            {f?.revenueGrowthForwardPct != null
+                        <MetricPair
+                          aText={f?.evToSalesForward != null ? `${fmtNum(f.evToSalesForward, 1)}x` : '–'}
+                          aScore={scoreEvToSales(f?.evToSalesForward, archId)}
+                          bText={
+                            f?.revenueGrowthForwardPct != null
                               ? formatPercent(f.revenueGrowthForwardPct)
-                              : '–'}
-                          </span>
-                        </span>
+                              : '–'
+                          }
+                          bScore={scoreRevenueGrowth(f?.revenueGrowthForwardPct, archId)}
+                        />
                       }
                       info={{
                         title: 'Forward EV/Sales & Forward-Umsatzwachstum (FY+1)',
                         body: 'Unternehmenswert geteilt durch den erwarteten Jahresumsatz des nächsten Geschäftsjahres (FY+1) sowie das implizite Forward-Umsatzwachstum laut Analystenkonsens.',
+                        tip: 'Gut (grün): Fwd EV/Sales < 4x (High-Growth) bzw. < 2x (Standard) bei zweistelligem Forward-Umsatzwachstum. Teuer (rot): > 15x EV/Sales ohne entsprechendes Hypergrowth.',
                       }}
                     />
                   )}
                   {!ev.isEtf && f?.rndToRevenuePct != null && (
                     <MetricLine
                       label="F&E-Quote (R&D)"
-                      value={`${fmtNum(f.rndToRevenuePct, 1)} %`}
+                      value={
+                        <ColoredVal
+                          text={`${fmtNum(f.rndToRevenuePct, 1)} %`}
+                          score={scoreRndToRevenue(f.rndToRevenuePct, archId)}
+                        />
+                      }
                       info={{
                         title: 'Forschungs- & Entwicklungsquote (R&D % vom Umsatz)',
-                        body: 'Anteil des Umsatzes, der direkt in Forschung & Entwicklung reinvestiert wird. Bei Deep Tech & Software sind 15–35 % ein starker Innovations-Indikator.',
+                        body: 'Anteil des Umsatzes, der direkt in Forschung & Entwicklung reinvestiert wird.',
+                        tip: 'Bei Tech, Halbleitern & Pharma sind 15–30 % ein starker Burggraben- & Innovations-Indikator (grün); < 2 % deutet auf geringe F&E-Intensität hin.',
                       }}
                     />
                   )}
@@ -2753,6 +2797,7 @@ function SecurityResearchSheet({
                       info={{
                         title: 'SEC EDGAR: Stock-Based Compensation & Verwässerung',
                         body: 'Offizielle US-GAAP-Daten (10-K/10-Q): SBC in % vom Umsatz, reale FCF-Marge nach Abzug von SBC (Owner Earnings) und jährliche Veränderung der Aktienanzahl (+ = Verwässerung, − = Aktienrückkäufe).',
+                        tip: 'Gut (grün): SBC < 10 % vom Umsatz, positive FCF-Marge ex SBC und sinkende Aktienanzahl (Rückkäufe < 0 %). Warnsignal (rot): SBC ≥ 20 %, negativer FCF nach SBC oder ≥ +3 % Verwässerung pro Jahr.',
                       }}
                     />
                   )}
@@ -2803,6 +2848,7 @@ function SecurityResearchSheet({
                     info={{
                       title: '200-Tage-Linie & Golden/Death Cross',
                       body: 'Über der SMA 200 gilt der langfristige Trend als intakt. „Golden“ bedeutet SMA 50 > SMA 200 (Aufwärtstrend), „Death“ bedeutet SMA 50 < SMA 200 (Abwärtstrend).',
+                      tip: 'Gut (grün): Kurs 0 % bis +15 % über SMA 200 + Golden Cross. Vorsicht (rot): deutlich unter SMA 200 + Death Cross.',
                     }}
                   />
                   <MetricLine
@@ -2818,7 +2864,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'Wilder RSI-14 & Bollinger %B',
                       body: 'RSI-14 misst Überkauftheit (> 70) bzw. Überverkauftheit (< 30) der letzten 14 Handelstage. Bollinger %B zeigt die Lage innerhalb der 20-Tage-±2σ-Bänder (0 % = unteres Band, 100 % = oberes Band).',
-                      tip: 'RSI 30–50 und Bollinger %B < 30 % sprechen gegen Überhitzung.',
+                      tip: 'Attraktiv (grün): RSI 30–50 und Bollinger %B < 30 % (kein Überhitzungsrisiko). Überkauft (rot): RSI > 70 / %B > 95 %.',
                     }}
                   />
                   <MetricLine
@@ -2838,6 +2884,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'MACD-Histogramm (12, 26, 9)',
                       body: 'Differenz zwischen der MACD-Linie (EMA 12 − EMA 26) und ihrer 9-Tage-Signallinie. Positive Werte („Bull“) zeigen zunehmendes Aufwärtsmomentum, negative („Bear“) Abwärtsdruck.',
+                      tip: 'Grün (Bull, > 0): kurzfristiges Momentum dreht nach oben. Rot (Bear, < 0): Abwärtsdruck dominiert.',
                     }}
                   />
                   <MetricLine
@@ -2853,6 +2900,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'Kurz- & Mittelfrist-Momentum',
                       body: 'Reine Kursentwicklung über den letzten Monat (30 Tage) und das letzte Quartal (91 Tage) auf Basis deiner Kurshistorie.',
+                      tip: 'Stark (grün): +5 % bis +18 % stetiges Momentum. Schwach (rot): < −12 % deutlicher Rücksetzer.',
                     }}
                   />
                   <MetricLine
@@ -2868,6 +2916,7 @@ function SecurityResearchSheet({
                     info={{
                       title: '12-1M Momentum & Relative Stärke',
                       body: 'Das akademische 12-1M-Momentum (Jegadeesh & Titman) misst die Rendite von vor 12 Monaten bis vor 1 Monat (klammert kurzfristige 1M-Gegenbewegungen aus). Relative Stärke = 12M-Rendite minus 1J-TTWROR deines Depots.',
+                      tip: 'Stark (grün): 12-1M > +15 % und positive Relative Stärke (> 0 % = Outperformance gegenüber deinem Depot). Schwach (rot): beides deutlich negativ.',
                     }}
                   />
                   <MetricLine
@@ -2885,6 +2934,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'Abstand zum 52-Wochen-Hoch & Allzeithoch',
                       body: 'Zeigt, wie viel Prozent der Kurs aktuell unter seinem 52-Wochen-Hoch bzw. unter dem höchsten Kurs deiner gespeicherten Historie (ATH) liegt.',
+                      tip: 'Intakter Trend (grün): 0 % bis −15 % vom Hoch. Warnzeichen (rot): > −35 % unter dem Hoch — vor Nachkauf Fundamentaldaten & Trendbruch prüfen.',
                     }}
                   />
                   <MetricLine
@@ -2906,7 +2956,8 @@ function SecurityResearchSheet({
                     }
                     info={{
                       title: 'Volatilität, Sharpe Ratio & Beta',
-                      body: 'Vola 1J = annualisierte Kursschwankung p.a.; Sharpe 1J = Überrendite über 2,5 % risikofreiem Zins je Risikoeinheit (> 1,0 sehr gut); Beta = Schwankungshebel gegenüber dem Gesamtmarkt (Beta 1,5 ≈ 50 % stärker als Markt).',
+                      body: 'Vola 1J = annualisierte Kursschwankung p.a.; Sharpe 1J = Überrendite über 2,5 % risikofreiem Zins je Risikoeinheit; Beta = Schwankungshebel gegenüber dem Gesamtmarkt.',
+                      tip: 'Gut (grün): Vola < 20 %, Sharpe > 1,0, Beta < 1,0. Hohes Risiko (rot): Vola > 45 %, Sharpe < 0 oder Beta > 1,8 (kleinere Positionsgröße wählen).',
                     }}
                   />
                   <MetricLine
@@ -2929,6 +2980,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'Wall-Street-Konsenskursziel (12M)',
                       body: 'Durchschnittliches 12-Monats-Kursziel der deckenden Investmentbank-Analysten in der Heimatwährung der Aktie samt implizitem Aufwärtspotenzial.',
+                      tip: 'Attraktiv (grün): > +15 % Upside. Neutral (gelb): 0 bis +12 %. Ausgereizt (rot): negatives Upside (Kurs liegt bereits über dem Konsensziel).',
                     }}
                   />
                   <MetricLine
@@ -2948,6 +3000,7 @@ function SecurityResearchSheet({
                     info={{
                       title: 'Nächster Quartalsbericht (Earnings)',
                       body: 'Erwartetes Datum der nächsten Quartalszahlen. Liegt der Termin innerhalb von 14 Tagen, warnt das System automatisch vor erhöhtem Gap-Risiko.',
+                      tip: 'Entspannt (grün): > 30 Tage bis Zahlen. Erhöhtes Gap-Risiko (gelb/rot): ≤ 14 Tage — idealerweise keine Vollposition direkt vor dem Bericht eröffnen.',
                     }}
                   />
                   <MetricLine

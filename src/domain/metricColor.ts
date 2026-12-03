@@ -421,3 +421,48 @@ export function scoreComposite(score0to100: number | null | undefined): number |
   if (score0to100 == null || !Number.isFinite(score0to100)) return null;
   return higherIsBetter(score0to100, 30, 58, 82);
 }
+
+/**
+ * Reverse-DCF implied 5Y growth: lower implied growth = higher margin of safety (green).
+ * When historical 5Y revenue CAGR is known, compares implied expectations directly vs. achieved growth.
+ */
+export function scoreReverseDcf(
+  impliedGrowth5YPct: number | null | undefined,
+  historicalCagr5YPct?: number | null
+): number | null {
+  if (impliedGrowth5YPct == null || !Number.isFinite(impliedGrowth5YPct)) return null;
+  if (historicalCagr5YPct != null && Number.isFinite(historicalCagr5YPct)) {
+    const gap = impliedGrowth5YPct - historicalCagr5YPct;
+    return lowerIsBetter(gap, -4, 3, 12);
+  }
+  return lowerIsBetter(impliedGrowth5YPct, 4, 11, 22);
+}
+
+/** Piotroski F-Score (0–9): >= 7 strong balance-sheet & cashflow momentum, <= 2 warning */
+export function scorePiotroski(fScore: number | null | undefined): number | null {
+  if (fScore == null || !Number.isFinite(fScore)) return null;
+  return higherIsBetter(fScore, 2, 5, 8);
+}
+
+/** Forward EV/Sales: lower is cheaper; higher tolerance for High-Growth Tech */
+export function scoreEvToSales(
+  evToSales: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (evToSales == null || !Number.isFinite(evToSales) || evToSales <= 0) return null;
+  if (archetype === 'FINANCIAL' || archetype === 'ETF' || archetype === 'CRYPTO') return null;
+  if (archetype === 'HIGH_GROWTH_TECH') return lowerIsBetter(evToSales, 4, 9, 18);
+  return lowerIsBetter(evToSales, 2, 5, 11);
+}
+
+/** R&D % of revenue: innovation intensity indicator (neutral for Financials/REITs/Utilities) */
+export function scoreRndToRevenue(
+  rndPct: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (rndPct == null || !Number.isFinite(rndPct)) return null;
+  if (archetype === 'FINANCIAL' || archetype === 'REIT_UTILITY' || archetype === 'ETF' || archetype === 'CRYPTO') {
+    return null;
+  }
+  return higherIsBetter(rndPct, 2, 10, 22);
+}
