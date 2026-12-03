@@ -495,7 +495,7 @@ export function App() {
         )}
 
         {/* Active Dashboard View */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-3.5 sm:py-4 pb-24 md:pb-8">
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 py-3.5 sm:py-4 pb-24 md:pb-8">
           {!snapshot ? (
             <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-10 text-center space-y-4 mt-8">
               <h2 className="text-lg font-bold text-white">Willkommen im Portfolio Dashboard</h2>

@@ -252,6 +252,7 @@ export function WatchlistDashboard({
   const [searchQuery, setSearchQuery] = useState('');
 
   const [expandedUuid, setExpandedUuid] = useState<string | null>(initialFocusUuid);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState<boolean>(Boolean(initialFocusUuid));
   const [cioExpanded, setCioExpanded] = useState(false);
   const autoFetchedModesRef = useRef<Set<ResearchMode>>(new Set());
 
@@ -262,6 +263,7 @@ export function WatchlistDashboard({
       setPfFilterMode('all');
       setSearchQuery('');
       setExpandedUuid(initialFocusUuid);
+      setMobileSheetOpen(true);
       onFocusHandled?.();
     }
   }, [initialFocusUuid, onFocusHandled]);
@@ -479,6 +481,54 @@ export function WatchlistDashboard({
     (e) => e.daysToEarnings != null && e.daysToEarnings >= 0 && e.daysToEarnings <= 14
   );
   const wlFundCoveredCount = watchlistEvaluations.filter((e) => e.hasFundamentals).length;
+
+  // Active list & selected security for Desktop Master-Detail + ArrowUp/ArrowDown keyboard nav
+  const activeFilteredList: WatchlistEvaluation[] =
+    researchMode === 'portfolio' ? filteredPortfolio : filteredWatchlist;
+
+  const activeSelectedUuid = useMemo(() => {
+    if (expandedUuid && activeFilteredList.some((e) => e.security.uuid === expandedUuid)) {
+      return expandedUuid;
+    }
+    return activeFilteredList[0]?.security.uuid ?? null;
+  }, [expandedUuid, activeFilteredList]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (activeFilteredList.length === 0) return;
+      // Only handle keyboard list stepping on desktop viewports (>= 1024px)
+      if (window.innerWidth < 1024) return;
+      const idx = activeFilteredList.findIndex((x) => x.security.uuid === activeSelectedUuid);
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? Math.min(activeFilteredList.length - 1, idx + 1)
+          : Math.max(0, idx - 1);
+      if (nextIdx !== idx && activeFilteredList[nextIdx]) {
+        e.preventDefault();
+        setExpandedUuid(activeFilteredList[nextIdx].security.uuid);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeFilteredList, activeSelectedUuid]);
+
+  const handleSelectSecurity = useCallback((uuid: string) => {
+    setExpandedUuid(uuid);
+    setMobileSheetOpen(true);
+  }, []);
+
+  const desktopSelectedEv = useMemo(() => {
+    if (!activeSelectedUuid) return null;
+    return activeFilteredList.find((e) => e.security.uuid === activeSelectedUuid) ?? null;
+  }, [activeFilteredList, activeSelectedUuid]);
+
+  const desktopSelectedHolding = useMemo(() => {
+    if (!activeSelectedUuid) return undefined;
+    return portfolioResearch.evaluations.find((e) => e.security.uuid === activeSelectedUuid);
+  }, [portfolioResearch.evaluations, activeSelectedUuid]);
 
   return (
     <div className="space-y-4">
@@ -1065,25 +1115,41 @@ export function WatchlistDashboard({
             </div>
           </div>
 
-          {/* 4. Portfolio Research Cards */}
-          <div className="space-y-3">
-            {filteredPortfolio.length === 0 ? (
-              <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-8 text-center text-xs text-slate-400">
-                Keine Depot-Positionen in dieser Filterkategorie.
+          {/* 4. Portfolio Research Master-Detail Workbench (lg+: 2-pane split; <lg: list + slide-up sheet) */}
+          {filteredPortfolio.length === 0 ? (
+            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-8 text-center text-xs text-slate-400">
+              Keine Depot-Positionen in dieser Filterkategorie.
+            </div>
+          ) : (
+            <div className="lg:grid lg:grid-cols-[360px_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)] lg:gap-4 lg:items-start">
+              <div className="space-y-2.5 lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto lg:pr-1">
+                {filteredPortfolio.map((ev) => (
+                  <WatchlistCard
+                    key={ev.security.uuid}
+                    ev={ev}
+                    holdingEval={ev}
+                    ccy={ccy}
+                    privacyMode={privacyMode}
+                    isSelected={activeSelectedUuid === ev.security.uuid}
+                    onOpen={() => handleSelectSecurity(ev.security.uuid)}
+                  />
+                ))}
               </div>
-            ) : (
-              filteredPortfolio.map((ev) => (
-                <WatchlistCard
-                  key={ev.security.uuid}
-                  ev={ev}
-                  holdingEval={ev}
-                  ccy={ccy}
-                  privacyMode={privacyMode}
-                  onOpen={() => setExpandedUuid(ev.security.uuid)}
-                />
-              ))
-            )}
-          </div>
+
+              {desktopSelectedEv && (
+                <div className="hidden lg:block sticky top-16">
+                  <SecurityResearchSheet
+                    ev={desktopSelectedEv}
+                    holdingEval={desktopSelectedHolding}
+                    ccy={ccy}
+                    privacyMode={privacyMode}
+                    isDesktopPane
+                    onClose={() => setMobileSheetOpen(false)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </>
       ) : watchlists.length === 0 ? (
         <div className="rounded-3xl bg-slate-900/90 border border-slate-800 p-8 text-center space-y-3 mt-4">
@@ -1211,54 +1277,53 @@ export function WatchlistDashboard({
             </div>
           </div>
 
-          {/* Watchlist Research Cards */}
-          <div className="space-y-3">
-            {filteredWatchlist.length === 0 ? (
-              <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-8 text-center text-xs text-slate-400">
-                Keine Watchlist-Titel in dieser Filterkategorie.
+          {/* Watchlist Research Master-Detail Workbench (lg+: 2-pane split; <lg: list + slide-up sheet) */}
+          {filteredWatchlist.length === 0 ? (
+            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-8 text-center text-xs text-slate-400">
+              Keine Watchlist-Titel in dieser Filterkategorie.
+            </div>
+          ) : (
+            <div className="lg:grid lg:grid-cols-[360px_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)] lg:gap-4 lg:items-start">
+              <div className="space-y-2.5 lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto lg:pr-1">
+                {filteredWatchlist.map((ev) => (
+                  <WatchlistCard
+                    key={ev.security.uuid}
+                    ev={ev}
+                    ccy={ccy}
+                    privacyMode={privacyMode}
+                    isSelected={activeSelectedUuid === ev.security.uuid}
+                    onOpen={() => handleSelectSecurity(ev.security.uuid)}
+                  />
+                ))}
               </div>
-            ) : (
-              filteredWatchlist.map((ev) => (
-                <WatchlistCard
-                  key={ev.security.uuid}
-                  ev={ev}
-                  ccy={ccy}
-                  privacyMode={privacyMode}
-                  onOpen={() => setExpandedUuid(ev.security.uuid)}
-                />
-              ))
-            )}
-          </div>
+
+              {desktopSelectedEv && (
+                <div className="hidden lg:block sticky top-16">
+                  <SecurityResearchSheet
+                    ev={desktopSelectedEv}
+                    holdingEval={desktopSelectedHolding}
+                    ccy={ccy}
+                    privacyMode={privacyMode}
+                    isDesktopPane
+                    onClose={() => setMobileSheetOpen(false)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
 
-      {/* Responsive Detail Sheet / Drawer (replaces inline accordion explosion, preserves scroll position) */}
-      {(() => {
-        if (!expandedUuid) return null;
-        const pfMatch =
-          researchMode === 'portfolio'
-            ? portfolioResearch.evaluations.find((e) => e.security.uuid === expandedUuid)
-            : undefined;
-        const wlMatch =
-          !pfMatch
-            ? watchlistEvaluations.find((e) => e.security.uuid === expandedUuid) ??
-              portfolioResearch.evaluations.find((e) => e.security.uuid === expandedUuid)
-            : undefined;
-        const selectedEv = pfMatch ?? wlMatch;
-        if (!selectedEv) return null;
-        const holdingMatch =
-          pfMatch ??
-          portfolioResearch.evaluations.find((e) => e.security.uuid === expandedUuid);
-        return (
-          <SecurityResearchSheet
-            ev={selectedEv}
-            holdingEval={holdingMatch}
-            ccy={ccy}
-            privacyMode={privacyMode}
-            onClose={() => setExpandedUuid(null)}
-          />
-        );
-      })()}
+      {/* Mobile-only (< lg) Slide-Up Detail Sheet (preserves exact list scroll position) */}
+      {mobileSheetOpen && desktopSelectedEv && (
+        <SecurityResearchSheet
+          ev={desktopSelectedEv}
+          holdingEval={desktopSelectedHolding}
+          ccy={ccy}
+          privacyMode={privacyMode}
+          onClose={() => setMobileSheetOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -1278,12 +1343,14 @@ function WatchlistCard({
   holdingEval,
   ccy,
   privacyMode,
+  isSelected = false,
   onOpen,
 }: {
   ev: WatchlistEvaluation;
   holdingEval?: HoldingResearchEvaluation;
   ccy: string;
   privacyMode: boolean;
+  isSelected?: boolean;
   onOpen: () => void;
 }) {
   const tierStyle = TIER_STYLES[ev.recommendation];
@@ -1330,7 +1397,13 @@ function WatchlistCard({
       : null;
 
   return (
-    <article className="rounded-2xl bg-slate-900/90 border border-slate-800/90 overflow-hidden transition-colors hover:border-slate-700 active:bg-slate-800/60">
+    <article
+      className={`rounded-2xl border overflow-hidden transition-colors active:bg-slate-800/60 ${
+        isSelected
+          ? 'bg-slate-900 border-slate-800/90 lg:bg-indigo-500/12 lg:border-indigo-500/50 lg:shadow-md lg:shadow-indigo-500/10'
+          : 'bg-slate-900/90 border-slate-800/90 hover:border-slate-700'
+      }`}
+    >
       <div
         role="button"
         tabIndex={0}
@@ -1428,8 +1501,8 @@ function WatchlistCard({
           </div>
         </div>
 
-        {/* Compact 4-Metric Preview Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
+        {/* Compact 4-Metric Preview Strip (shown on <lg; hidden on lg+ desktop left rail since full dossier is open on the right) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] lg:hidden">
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
             {archId === 'FINANCIAL' ? (
               <>
@@ -1599,12 +1672,14 @@ function SecurityResearchSheet({
   holdingEval,
   ccy,
   privacyMode,
+  isDesktopPane = false,
   onClose,
 }: {
   ev: WatchlistEvaluation;
   holdingEval?: HoldingResearchEvaluation;
   ccy: string;
   privacyMode: boolean;
+  isDesktopPane?: boolean;
   onClose: () => void;
 }) {
   const [sheetTab, setSheetTab] = useState<SheetTab>('overview');
@@ -1617,8 +1692,9 @@ function SecurityResearchSheet({
   const arch = ev.archetype;
   const archId = arch.id;
 
-  // Lock background scroll & support Escape to close (0px list scroll jump!)
+  // Lock background scroll & support Escape to close ONLY for mobile modal sheet (never for desktop inline pane!)
   useEffect(() => {
+    if (isDesktopPane) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
@@ -1629,80 +1705,86 @@ function SecurityResearchSheet({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey);
     };
-  }, [onClose]);
+  }, [isDesktopPane, onClose]);
 
-  return (
+  const panelContent = (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end md:items-stretch md:justify-end"
-      onClick={onClose}
+      role={isDesktopPane ? undefined : 'dialog'}
+      aria-modal={isDesktopPane ? undefined : true}
+      aria-label={ev.security.name}
+      className={
+        isDesktopPane
+          ? 'w-full rounded-2xl border border-slate-800/90 bg-slate-950/90 flex flex-col overflow-hidden shadow-xl max-h-[calc(100vh-100px)]'
+          : 'w-full h-[92dvh] rounded-t-3xl border-t border-slate-700/80 bg-slate-950 flex flex-col overflow-hidden shadow-2xl'
+      }
+      onClick={isDesktopPane ? undefined : (e) => e.stopPropagation()}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={ev.security.name}
-        className="w-full md:max-w-2xl h-[92dvh] md:h-full rounded-t-3xl md:rounded-none md:border-l border-t md:border-t-0 border-slate-700/80 bg-slate-950 flex flex-col overflow-hidden shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Sticky Sheet Header */}
-        <div className="shrink-0 px-4 pt-3.5 pb-3 border-b border-slate-800/90 bg-slate-900/95 space-y-2.5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h3 className="text-base font-bold text-white truncate max-w-full">
-                  {ev.security.name}
-                </h3>
-                <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
-                    actionStyle ? actionStyle.badge : tierStyle.badge
-                  }`}
-                >
-                  {holdingEval ? holdingEval.holdingActionLabel : ev.recommendationLabel}
-                </span>
-                <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
-                    ARCHETYPE_BADGE_STYLES[arch.badgeTone]
-                  }`}
-                >
-                  {arch.shortLabel}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 tabular-nums">
-                <span className="font-mono text-slate-300">
-                  {f?.symbol || ev.security.tickerSymbol || ev.security.isin || '–'}
-                </span>
-                {t.currentPrice > 0 && (
-                  <>
-                    <span>·</span>
-                    <span className="font-semibold text-slate-100">
-                      {formatCurrency(t.currentPrice, ev.security.currencyCode, false)}
-                    </span>
-                  </>
-                )}
-                {t.dayChangePct != null && (
-                  <span className={t.dayChangePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                    ({formatPercent(t.dayChangePct)})
-                  </span>
-                )}
-                {f?.industry && (
-                  <>
-                    <span>·</span>
-                    <span className="truncate">{f.industry}</span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <div
-                className={`w-11 h-11 rounded-2xl border flex flex-col items-center justify-center ${
-                  actionStyle ? actionStyle.ring : tierStyle.ring
+      {/* Sticky Sheet / Pane Header */}
+      <div className="shrink-0 px-4 pt-3.5 pb-3 border-b border-slate-800/90 bg-slate-900/95 space-y-2.5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-base sm:text-lg font-bold text-white truncate max-w-full">
+                {ev.security.name}
+              </h3>
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                  actionStyle ? actionStyle.badge : tierStyle.badge
                 }`}
               >
-                <span className="text-sm font-black leading-none tabular-nums">
-                  {ev.compositeScore}
+                {holdingEval ? holdingEval.holdingActionLabel : ev.recommendationLabel}
+              </span>
+              <span
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+                  ARCHETYPE_BADGE_STYLES[arch.badgeTone]
+                }`}
+              >
+                {arch.shortLabel}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 tabular-nums">
+              <span className="font-mono text-slate-300">
+                {f?.symbol || ev.security.tickerSymbol || ev.security.isin || '–'}
+              </span>
+              {t.currentPrice > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="font-semibold text-slate-100">
+                    {formatCurrency(t.currentPrice, ev.security.currencyCode, false)}
+                  </span>
+                </>
+              )}
+              {t.dayChangePct != null && (
+                <span className={t.dayChangePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                  ({formatPercent(t.dayChangePct)})
                 </span>
-                <span className="text-[9px] opacity-75 font-semibold mt-0.5">/ 100</span>
-              </div>
+              )}
+              {f?.industry && (
+                <>
+                  <span>·</span>
+                  <span className="truncate">{f.industry}</span>
+                </>
+              )}
+              {isDesktopPane && (
+                <span className="hidden xl:inline text-[10px] text-slate-500 ml-1">
+                  · ↑/↓ zum Wechseln
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              className={`w-11 h-11 rounded-2xl border flex flex-col items-center justify-center ${
+                actionStyle ? actionStyle.ring : tierStyle.ring
+              }`}
+            >
+              <span className="text-sm font-black leading-none tabular-nums">
+                {ev.compositeScore}
+              </span>
+              <span className="text-[9px] opacity-75 font-semibold mt-0.5">/ 100</span>
+            </div>
+            {!isDesktopPane && (
               <button
                 type="button"
                 onClick={onClose}
@@ -1711,37 +1793,38 @@ function SecurityResearchSheet({
               >
                 <X className="w-4 h-4" />
               </button>
-            </div>
-          </div>
-
-          {/* 4 Clean Sub-Tabs inside the Detail Sheet */}
-          <div className="grid grid-cols-4 gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800/80">
-            {(
-              [
-                { id: 'overview', label: 'Überblick' },
-                { id: 'fundamental', label: 'Fundamental' },
-                { id: 'taxFit', label: holdingEval ? 'Steuer & Fit' : 'Depot-Fit' },
-                { id: 'thesis', label: 'These' },
-              ] as Array<{ id: SheetTab; label: string }>
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSheetTab(tab.id)}
-                className={`min-h-[36px] px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors ${
-                  sheetTab === tab.id
-                    ? 'bg-indigo-500 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            )}
           </div>
         </div>
 
-        {/* Scrollable Sheet Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+        {/* 4 Clean Sub-Tabs inside the Detail Sheet / Desktop Pane */}
+        <div className="grid grid-cols-4 gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800/80">
+          {(
+            [
+              { id: 'overview', label: 'Überblick' },
+              { id: 'fundamental', label: 'Fundamental' },
+              { id: 'taxFit', label: holdingEval ? 'Steuer & Fit' : 'Depot-Fit' },
+              { id: 'thesis', label: 'These' },
+            ] as Array<{ id: SheetTab; label: string }>
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSheetTab(tab.id)}
+              className={`min-h-[36px] px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors ${
+                sheetTab === tab.id
+                  ? 'bg-indigo-500 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Scrollable Sheet / Pane Body */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
           {/* Executive CIO Summary + Reverse DCF + Forensic Gates (Overview tab) */}
           {sheetTab === 'overview' && (
             <div className="space-y-3">
@@ -2771,8 +2854,20 @@ function SecurityResearchSheet({
           </div>
           </>
           )}
-        </div>
       </div>
+    </div>
+  );
+
+  if (isDesktopPane) {
+    return panelContent;
+  }
+
+  return (
+    <div
+      className="lg:hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end"
+      onClick={onClose}
+    >
+      {panelContent}
     </div>
   );
 }
