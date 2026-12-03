@@ -948,13 +948,12 @@ function scoreValuation(
       else pts += 30 * 1.6;
     }
 
-    if (f.peTtm != null && f.peTtm > 0) {
+    if (effectivePe != null && effectivePe > 0) {
       count += 1.8;
-      if (f.peTtm < 9) pts += 92 * 1.8;
-      else if (f.peTtm < 13) pts += 78 * 1.8;
-      else if (f.peTtm < 17) pts += 60 * 1.8;
-      else if (f.peTtm < 22) pts += 40 * 1.8;
-      else pts += 22 * 1.8;
+      let pePts =
+        effectivePe < 9 ? 92 : effectivePe < 13 ? 78 : effectivePe < 17 ? 60 : effectivePe < 22 ? 40 : 22;
+      if (hasEarningsCliff) pePts = Math.max(18, pePts - 18);
+      pts += pePts * 1.8;
     } else if (f.netMarginPct != null && f.netMarginPct < 0) {
       count += 1.2;
       pts += 22 * 1.2;
@@ -985,17 +984,38 @@ function scoreValuation(
     return { score, summary, financialPbToJustified };
   }
 
-  // --- HIGH_GROWTH_TECH (SaaS / Cloud / Deep Tech): P/S-to-Growth + PEG + FCF Yield (caution on TTM P/E) ---
+  // --- HIGH_GROWTH_TECH (SaaS / Cloud / Deep Tech): Forward EV/Sales-to-Growth + PEG + FCF Yield (caution on TTM P/E) ---
   if (archetype.id === 'HIGH_GROWTH_TECH') {
-    if (f.psRatio != null && f.psRatio > 0) {
+    const salesMult =
+      f.evToSalesForward != null && f.evToSalesForward > 0
+        ? f.evToSalesForward
+        : f.psRatio != null && f.psRatio > 0
+        ? f.psRatio
+        : null;
+    if (salesMult != null) {
       count += 2.2;
-      const g = Math.max(5, f.revenueGrowthYoYPct ?? 5);
-      const psToGrowth = f.psRatio / g;
-      if (psToGrowth < 0.22) pts += 92 * 2.2;
-      else if (psToGrowth < 0.38) pts += 76 * 2.2;
-      else if (psToGrowth < 0.58) pts += 56 * 2.2;
-      else if (psToGrowth < 0.85) pts += 36 * 2.2;
-      else pts += 18 * 2.2;
+      const fwdG = f.revenueGrowthForwardPct ?? f.revenueGrowthYoYPct ?? 5;
+      const g = Math.max(5, fwdG);
+      const multToGrowth = salesMult / g;
+      let sPts =
+        multToGrowth < 0.22
+          ? 92
+          : multToGrowth < 0.38
+          ? 76
+          : multToGrowth < 0.58
+          ? 56
+          : multToGrowth < 0.85
+          ? 36
+          : 18;
+      // Penalize sharp forward growth deceleration (> 8pp slowdown vs TTM)
+      if (
+        f.revenueGrowthForwardPct != null &&
+        f.revenueGrowthYoYPct != null &&
+        f.revenueGrowthForwardPct < f.revenueGrowthYoYPct - 8
+      ) {
+        sPts = Math.max(15, sPts - 10);
+      }
+      pts += sPts * 2.2;
     }
 
     if (f.pegRatio != null && f.pegRatio > 0 && f.pegRatio < 10) {
@@ -1016,11 +1036,11 @@ function scoreValuation(
       else pts += 24 * 1.0;
     }
 
-    // Only apply modest weight to positive TTM P/E; never harshly punish reinvesting high-growth stocks for negative GAAP P/E
-    if (f.peTtm != null && f.peTtm > 0) {
+    // Modest weight on positive Forward/TTM P/E; never harshly punish reinvesting growth stocks for negative GAAP P/E
+    if (effectivePe != null && effectivePe > 0) {
       count += 0.6;
-      const revG = f.revenueGrowthYoYPct ?? 0;
-      const adjPe = revG > 25 ? f.peTtm * 0.6 : revG > 15 ? f.peTtm * 0.75 : f.peTtm;
+      const revG = f.revenueGrowthForwardPct ?? f.revenueGrowthYoYPct ?? 0;
+      const adjPe = revG > 25 ? effectivePe * 0.6 : revG > 15 ? effectivePe * 0.75 : effectivePe;
       if (adjPe < 25) pts += 84 * 0.6;
       else if (adjPe < 40) pts += 66 * 0.6;
       else if (adjPe < 65) pts += 46 * 0.6;
@@ -1031,9 +1051,9 @@ function scoreValuation(
     const score = Math.round(clamp(pts / count, 10, 96));
     const summary =
       score >= 75
-        ? 'Attraktives KUV-zu-Wachstums-Verhältnis (High-Growth)'
+        ? 'Attraktives Forward-EV/Sales-zu-Wachstums-Verhältnis (High-Growth)'
         : score >= 55
-        ? 'Faire Wachstums-Bewertung gemessen am Umsatztempo'
+        ? 'Faire Wachstums-Bewertung gemessen am Forward-Umsatztempo'
         : 'Hohes Umsatz-Multiple — starkes Wachstum bereits eingepreist';
     return { score, summary, financialPbToJustified: null };
   }
@@ -1318,14 +1338,24 @@ function scoreQuality(
     return { score, ruleOf40: null, summary };
   }
 
-  // --- HIGH_GROWTH_TECH: Rule of 40 + Gross Margin + FCF Margin + Balance Sheet Runway ---
+  // --- HIGH_GROWTH_TECH: SBC-Aware Rule of 40 + Gross Margin + Owner-Earnings FCF Margin + Dilution/Balance Sheet ---
   if (archetype.id === 'HIGH_GROWTH_TECH') {
-    if (ruleOf40 != null) {
+    // When SEC EDGAR SBC data is available, blend 70% SBC-adjusted FCF margin with 30% headline FCF margin
+    const effectiveFcfM =
+      f.fcfMarginExSbcPct != null && f.fcfMarginPct != null
+        ? f.fcfMarginExSbcPct * 0.7 + f.fcfMarginPct * 0.3
+        : f.fcfMarginExSbcPct ?? f.fcfMarginPct;
+    const effectiveR40 =
+      f.revenueGrowthYoYPct != null && effectiveFcfM != null
+        ? Number(((f.revenueGrowthForwardPct ?? f.revenueGrowthYoYPct) + effectiveFcfM).toFixed(1))
+        : ruleOf40;
+
+    if (effectiveR40 != null) {
       count += 2.2;
-      if (ruleOf40 >= 60) pts += 96 * 2.2;
-      else if (ruleOf40 >= 40) pts += 82 * 2.2;
-      else if (ruleOf40 >= 25) pts += 58 * 2.2;
-      else pts += 30 * 2.2;
+      if (effectiveR40 >= 55) pts += 96 * 2.2;
+      else if (effectiveR40 >= 38) pts += 82 * 2.2;
+      else if (effectiveR40 >= 22) pts += 58 * 2.2;
+      else pts += 28 * 2.2;
     }
     if (f.grossMarginPct != null) {
       count += 2.0;
@@ -1334,13 +1364,20 @@ function scoreQuality(
       else if (f.grossMarginPct >= 45) pts += 56 * 2.0;
       else pts += 30 * 2.0;
     }
-    if (f.fcfMarginPct != null) {
+    if (effectiveFcfM != null) {
       count += 1.6;
-      if (f.fcfMarginPct >= 25) pts += 94 * 1.6;
-      else if (f.fcfMarginPct >= 12) pts += 78 * 1.6;
-      else if (f.fcfMarginPct >= 0) pts += 58 * 1.6;
-      else if (f.fcfMarginPct >= -10) pts += 40 * 1.6;
-      else pts += 20 * 1.6;
+      if (effectiveFcfM >= 22) pts += 94 * 1.6;
+      else if (effectiveFcfM >= 10) pts += 78 * 1.6;
+      else if (effectiveFcfM >= 0) pts += 58 * 1.6;
+      else if (effectiveFcfM >= -10) pts += 38 * 1.6;
+      else pts += 18 * 1.6;
+    }
+    if (f.shareDilutionYoYPct != null) {
+      count += 1.2;
+      if (f.shareDilutionYoYPct <= -1.5) pts += 92 * 1.2; // net buybacks!
+      else if (f.shareDilutionYoYPct <= 1.0) pts += 74 * 1.2;
+      else if (f.shareDilutionYoYPct <= 3.0) pts += 48 * 1.2;
+      else pts += 22 * 1.2; // heavy dilution
     }
     if (f.debtToEquity != null) {
       count += 1.0;
@@ -1359,11 +1396,13 @@ function scoreQuality(
     if (count === 0) return { score: null, ruleOf40, summary: 'Keine Qualitätsdaten' };
     const score = Math.round(clamp(pts / count, 12, 98));
     const summary =
-      score >= 78
+      f.sbcPctOfRevenue != null && f.sbcPctOfRevenue >= 20 && score < 68
+        ? `SBC-bereinigte Qualität belastet (SBC ${f.sbcPctOfRevenue.toFixed(0)} % v. Umsatz)`
+        : score >= 78
         ? 'Starkes SaaS-/Tech-Profil (hohe Bruttomarge & Rule of 40)'
         : score >= 58
         ? 'Solide Unit-Economics & Cash-Runway'
-        : 'Schwache Margen- oder Rule-of-40-Balance';
+        : 'Schwache Margen-, SBC- oder Rule-of-40-Balance';
     return { score, ruleOf40, summary };
   }
 
@@ -1517,6 +1556,37 @@ function scoreQuality(
     else pts += 28 * 0.8;
   }
 
+  // Institutional quality & capital-discipline enrichments (Net Debt/EBITDA, Cash Conversion, Piotroski, Buybacks/Dilution)
+  if (f.netDebtToEbitda != null) {
+    count += 1.0;
+    if (f.netDebtToEbitda < 0) pts += 94 * 1.0; // Net cash fortress
+    else if (f.netDebtToEbitda < 1.5) pts += 80 * 1.0;
+    else if (f.netDebtToEbitda < 3.0) pts += 58 * 1.0;
+    else if (f.netDebtToEbitda < 4.2) pts += 36 * 1.0;
+    else pts += 18 * 1.0;
+  }
+  if (f.cashConversionPct != null) {
+    count += 0.8;
+    if (f.cashConversionPct >= 90) pts += 90 * 0.8;
+    else if (f.cashConversionPct >= 70) pts += 72 * 0.8;
+    else if (f.cashConversionPct >= 55) pts += 52 * 0.8;
+    else pts += 32 * 0.8;
+  }
+  if (f.piotroskiFScore != null) {
+    count += 0.9;
+    if (f.piotroskiFScore >= 7) pts += 90 * 0.9;
+    else if (f.piotroskiFScore >= 5) pts += 70 * 0.9;
+    else if (f.piotroskiFScore >= 3) pts += 45 * 0.9;
+    else pts += 18 * 0.9;
+  }
+  if (f.shareDilutionYoYPct != null) {
+    count += 0.9;
+    if (f.shareDilutionYoYPct <= -1.5) pts += 92 * 0.9; // net share buybacks!
+    else if (f.shareDilutionYoYPct <= 1.0) pts += 72 * 0.9;
+    else if (f.shareDilutionYoYPct <= 3.0) pts += 48 * 0.9;
+    else pts += 24 * 0.9;
+  }
+
   if (count === 0) return { score: null, ruleOf40: null, summary: 'Keine Qualitätsdaten' };
   const score = Math.round(clamp(pts / count, 10, 98));
   const summary =
@@ -1541,29 +1611,58 @@ function scoreGrowth(
     archetype.id === 'REIT_UTILITY' ||
     archetype.id === 'DEFENSIVE_INCOME';
 
-  if (f.revenueGrowthYoYPct != null) {
+  // Blend Forward FY+1 Revenue Growth (60%) with TTM Revenue Growth (40%) when available
+  const effectiveRevGrowth =
+    f.revenueGrowthForwardPct != null && f.revenueGrowthYoYPct != null
+      ? f.revenueGrowthForwardPct * 0.6 + f.revenueGrowthYoYPct * 0.4
+      : f.revenueGrowthForwardPct ?? f.revenueGrowthYoYPct;
+
+  if (effectiveRevGrowth != null) {
     const w = archetype.id === 'HIGH_GROWTH_TECH' ? 2.2 : 1.6;
     count += w;
+    let gPts: number;
     if (isMatureArchetype) {
       // Steady 4–10% growth is strong for banks, insurers, utilities & staples
-      if (f.revenueGrowthYoYPct >= 11) pts += 92 * w;
-      else if (f.revenueGrowthYoYPct >= 5) pts += 78 * w;
-      else if (f.revenueGrowthYoYPct >= 1) pts += 62 * w;
-      else if (f.revenueGrowthYoYPct >= -3) pts += 44 * w;
-      else pts += 22 * w;
+      gPts =
+        effectiveRevGrowth >= 11
+          ? 92
+          : effectiveRevGrowth >= 5
+          ? 78
+          : effectiveRevGrowth >= 1
+          ? 62
+          : effectiveRevGrowth >= -3
+          ? 44
+          : 22;
     } else if (archetype.id === 'HIGH_GROWTH_TECH') {
-      if (f.revenueGrowthYoYPct >= 32) pts += 96 * w;
-      else if (f.revenueGrowthYoYPct >= 20) pts += 82 * w;
-      else if (f.revenueGrowthYoYPct >= 12) pts += 64 * w;
-      else if (f.revenueGrowthYoYPct >= 5) pts += 44 * w;
-      else pts += 20 * w;
+      gPts =
+        effectiveRevGrowth >= 32
+          ? 96
+          : effectiveRevGrowth >= 20
+          ? 82
+          : effectiveRevGrowth >= 12
+          ? 64
+          : effectiveRevGrowth >= 5
+          ? 44
+          : 20;
     } else {
-      if (f.revenueGrowthYoYPct >= 28) pts += 95 * w;
-      else if (f.revenueGrowthYoYPct >= 15) pts += 82 * w;
-      else if (f.revenueGrowthYoYPct >= 7) pts += 66 * w;
-      else if (f.revenueGrowthYoYPct >= 2) pts += 48 * w;
-      else pts += 20 * w;
+      gPts =
+        effectiveRevGrowth >= 28
+          ? 95
+          : effectiveRevGrowth >= 15
+          ? 82
+          : effectiveRevGrowth >= 7
+          ? 66
+          : effectiveRevGrowth >= 2
+          ? 48
+          : 20;
     }
+    // Acceleration / deceleration adjustment vs. 5Y CAGR or TTM
+    if (f.revenueGrowthForwardPct != null && f.revenueGrowthYoYPct != null) {
+      const accel = f.revenueGrowthForwardPct - f.revenueGrowthYoYPct;
+      if (accel >= 4) gPts = Math.min(98, gPts + 5);
+      else if (archetype.id === 'HIGH_GROWTH_TECH' && accel <= -8) gPts = Math.max(15, gPts - 8);
+    }
+    pts += gPts * w;
   }
 
   if (f.epsGrowthYoYPct != null) {
@@ -2120,6 +2219,30 @@ export function evaluateWatchlist(
         bearPoints.push(
           `Event-Risiko: Nächste Quartalszahlen bereits in ${daysToEarnings} Tagen (${fund.nextEarningsDate}) — erhöhtes Kurslücken-Risiko!`
         );
+      }
+
+      // Institutional Bull Points from newly integrated SEC EDGAR & Forensic signals
+      if (fund.shareDilutionYoYPct != null && fund.shareDilutionYoYPct <= -1.5) {
+        bullPoints.push(
+          `Aktionärsfreundliche Rückkäufe: Aktienanzahl sank um ${Math.abs(fund.shareDilutionYoYPct).toFixed(1)} % YoY (SEC 10-K).`
+        );
+      }
+      if (archId !== 'FINANCIAL' && fund.netDebtToEbitda != null && fund.netDebtToEbitda < -0.3) {
+        bullPoints.push(
+          `Netto-Cash-Bilanz (Net Debt/EBITDA ${fund.netDebtToEbitda.toFixed(1)}x) — mehr Liquidität als Finanzschulden.`
+        );
+      }
+      if (fund.piotroskiFScore != null && fund.piotroskiFScore >= 8) {
+        bullPoints.push(
+          `Exzellente Bilanzdynamik: Piotroski F-Score ${fund.piotroskiFScore}/9 bestätigt steigende operative Qualität.`
+        );
+      }
+
+      // Mirror severe/forensic flags into Bear Case so Thesis tab & Forensic Gates stay 100% consistent
+      for (const fl of forensicFlags) {
+        if (!bearPoints.some((b) => b.includes(fl.title.slice(0, 18)))) {
+          bearPoints.push(`${fl.title}: ${fl.detail}`);
+        }
       }
     }
 

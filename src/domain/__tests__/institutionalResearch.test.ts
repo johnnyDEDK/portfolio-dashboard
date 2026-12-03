@@ -199,6 +199,75 @@ describe('Institutional Research Gates, Reverse DCF & Euler MCTR', () => {
     expect(g45).toBeGreaterThan(g28 + 5);
   });
 
+  it('penalizes heavy SBC/dilution and rewards buybacks & Forward EV/Sales directly in pillar scores', () => {
+    const sClean: Security = {
+      uuid: 'sec-clean',
+      name: 'Clean SaaS Co',
+      isin: 'US0000000010',
+      tickerSymbol: 'CLN',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(80, 100),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 100 },
+    };
+    const sDilutive: Security = {
+      uuid: 'sec-dil',
+      name: 'Dilutive SaaS Co',
+      isin: 'US0000000011',
+      tickerSymbol: 'DIL',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(80, 100),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 100 },
+    };
+
+    const shared = {
+      sector: 'Technology Services',
+      industry: 'Packaged Software',
+      peTtm: null,
+      peForward: null,
+      pegRatio: null,
+      psRatio: 10,
+      evToSalesForward: 7.5,
+      grossMarginPct: 75,
+      netMarginPct: -6,
+      fcfMarginPct: 24,
+      revenueGrowthYoYPct: 28,
+      revenueGrowthForwardPct: 28,
+    };
+
+    const fClean = baseFund({
+      key: 'US0000000010',
+      ...shared,
+      sbcPctOfRevenue: 8,
+      fcfMarginExSbcPct: 16,
+      shareDilutionYoYPct: -2.0, // net buybacks!
+    });
+    const fDil = baseFund({
+      key: 'US0000000011',
+      ...shared,
+      sbcPctOfRevenue: 34,
+      fcfMarginExSbcPct: -10,
+      shareDilutionYoYPct: 4.5, // heavy dilution!
+    });
+
+    const evals = evaluateWatchlist(
+      makeSnapshot([sClean, sDilutive]),
+      [sClean.uuid, sDilutive.uuid],
+      { US0000000010: fClean, US0000000011: fDil }
+    );
+    const evClean = evals.find((e) => e.security.uuid === 'sec-clean')!;
+    const evDil = evals.find((e) => e.security.uuid === 'sec-dil')!;
+
+    const qClean = evClean.pillars.find((p) => p.id === 'quality')!.score!;
+    const qDil = evDil.pillars.find((p) => p.id === 'quality')!.score!;
+    expect(qClean).toBeGreaterThan(qDil + 15);
+    expect(evClean.compositeScore).toBeGreaterThan(evDil.compositeScore);
+    expect(evClean.bullPoints.some((b) => b.includes('Rückkäufe'))).toBe(true);
+    expect(evDil.cappedByForensicGate).toBe(true);
+    expect(evDil.recommendation).toBe('CAUTION');
+  });
+
   it('satisfies Euler MCTR 100% risk-sum invariant and produces realistic stress tests on real portfolio', () => {
     if (!fs.existsSync(REAL_PORTFOLIO_PATH)) return;
     const buf = fs.readFileSync(REAL_PORTFOLIO_PATH);
