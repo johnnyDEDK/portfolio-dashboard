@@ -290,4 +290,105 @@ describe('Institutional Research Gates, Reverse DCF & Euler MCTR', () => {
       expect(s.estimatedImpactEur).toBeLessThan(0);
     }
   });
+
+  it('blocks overpriced quality-hype stocks from BUY via conjunctive Valuation/Reverse-DCF gate', () => {
+    const sHype: Security = {
+      uuid: 'sec-hype',
+      name: 'Overpriced Quality Hype Inc',
+      isin: 'US0000000020',
+      tickerSymbol: 'HYPE',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(70, 120),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 120 },
+    };
+    const fHype = baseFund({
+      key: 'US0000000020',
+      peTtm: 110,
+      peForward: 75,
+      pegRatio: 2.8,
+      evToEbitda: 70,
+      fcfYieldPct: 0.9,
+      roicPct: 45,
+      grossMarginPct: 82,
+      fcfMarginPct: 48,
+      netDebtToEbitda: -2.0,
+      piotroskiFScore: 8,
+      revenueGrowthYoYPct: 65,
+      epsGrowthYoYPct: 120,
+      analystRating: 'StrongBuy',
+      targetUpsidePct: 30,
+    });
+
+    const [ev] = evaluateWatchlist(makeSnapshot([sHype]), [sHype.uuid], { US0000000020: fHype });
+    expect(ev.recommendation).toBe('HOLD');
+    expect(['Beobachten', 'Zu teuer']).toContain(ev.recommendationLabel);
+    if (ev.compositeScore >= 68) {
+      expect(ev.recommendationLabel).toBe('Zu teuer');
+      expect(ev.executiveSummary).toContain('Kein Kauf');
+    }
+  });
+
+  it('blocks falling-knife downtrends from BUY even with cheap multiples and StrongBuy consensus', () => {
+    const sKnife: Security = {
+      uuid: 'sec-knife',
+      name: 'Falling Knife Corp',
+      isin: 'US0000000021',
+      tickerSymbol: 'KNIF',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(140, 75), // steep downtrend below SMA200
+      latest: { date: '2025-06-18', epochDay: 20259, close: 75 },
+    };
+    const fKnife = baseFund({
+      key: 'US0000000021',
+      peTtm: 12,
+      peForward: 11,
+      pegRatio: 0.7,
+      evToEbitda: 8,
+      fcfYieldPct: 7.5,
+      roicPct: 24,
+      revenueGrowthYoYPct: 16,
+      epsGrowthYoYPct: 18,
+      analystRating: 'StrongBuy',
+      targetUpsidePct: 55,
+    });
+
+    const [ev] = evaluateWatchlist(makeSnapshot([sKnife]), [sKnife.uuid], { US0000000021: fKnife });
+    expect(ev.recommendation).toBe('HOLD');
+    expect(ev.recommendationLabel).toBe('Abwärtstrend');
+  });
+
+  it('de-biases standard Wall Street Buy consensus so an average market stock lands in HOLD, not BUY', () => {
+    const sAvg: Security = {
+      uuid: 'sec-avg',
+      name: 'Average Index Corp',
+      isin: 'US0000000022',
+      tickerSymbol: 'AVG',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(95, 102),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 102 },
+    };
+    const fAvg = baseFund({
+      key: 'US0000000022',
+      peTtm: 23,
+      peForward: 21,
+      pegRatio: 1.9,
+      evToEbitda: 16,
+      fcfYieldPct: 3.1,
+      roicPct: 12,
+      grossMarginPct: 42,
+      fcfMarginPct: 12,
+      revenueGrowthYoYPct: 7,
+      epsGrowthYoYPct: 8,
+      analystRating: 'Buy',
+      targetUpsidePct: 13,
+    });
+
+    const [ev] = evaluateWatchlist(makeSnapshot([sAvg]), [sAvg.uuid], { US0000000022: fAvg });
+    const analystPillar = ev.pillars.find((p) => p.id === 'analyst')!.score!;
+    expect(analystPillar).toBeLessThanOrEqual(62);
+    expect(ev.recommendation).toBe('HOLD');
+  });
 });

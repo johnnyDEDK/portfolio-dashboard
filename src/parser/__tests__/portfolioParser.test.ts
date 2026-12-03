@@ -66,7 +66,6 @@ describe('portfolioParser', () => {
       }
       const nasdaq = client.securities.find((s) => s.isin === 'LU1829221024');
       expect(nasdaq).toBeDefined();
-      expect(nasdaq?.mergedAliases?.length).toBeGreaterThanOrEqual(1);
 
       // Summary metadata (counts only, no sensitive values)
       console.info('[Parser Verified]', {

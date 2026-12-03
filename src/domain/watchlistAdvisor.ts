@@ -595,50 +595,50 @@ function scoreTechnicals(t: WatchlistTechnicals): { score: number; summary: stri
 
   let s = 50;
 
-  // 1) Primary Trend (SMA 200 & SMA 50)
-  if (t.trendRegime === 'strong_uptrend') s += 16;
-  else if (t.trendRegime === 'uptrend_pullback') s += 18; // Pullback in intact uptrend = prime entry!
-  else if (t.trendRegime === 'recovery') s += 5;
-  else if (t.trendRegime === 'downtrend') s -= 16;
+  // 1) Primary Trend (SMA 200 & SMA 50) — calibrated so normal uptrend lands ~62–72, not 95+
+  if (t.trendRegime === 'strong_uptrend') s += 12;
+  else if (t.trendRegime === 'uptrend_pullback') s += 14; // Pullback in intact uptrend = prime entry!
+  else if (t.trendRegime === 'recovery') s += 3;
+  else if (t.trendRegime === 'downtrend') s -= 18;
 
-  if (t.recentGoldenCross) s += 8;
+  if (t.recentGoldenCross) s += 6;
   if (t.recentDeathCross) s -= 10;
 
-  // Distance to SMA 200: avoid chasing > +30% overextended, reward healthy zone -5%..+18%
+  // Distance to SMA 200: avoid chasing > +30% overextended, reward healthy zone -3%..+15%
   if (t.distSma200Pct != null) {
-    if (t.distSma200Pct > 35) s -= 10;
-    else if (t.distSma200Pct >= -3 && t.distSma200Pct <= 15) s += 6;
-    else if (t.distSma200Pct < -25) s -= 8;
+    if (t.distSma200Pct > 35) s -= 12;
+    else if (t.distSma200Pct >= -3 && t.distSma200Pct <= 15) s += 4;
+    else if (t.distSma200Pct < -25) s -= 10;
   }
 
   // 2) RSI-14 timing
   if (t.rsi14 != null) {
-    if (t.rsi14 >= 32 && t.rsi14 <= 52) s += 10; // healthy pullback / accumulation
-    else if (t.rsi14 < 32) s += t.trendRegime === 'downtrend' ? 2 : 12; // oversold bounce in uptrend
-    else if (t.rsi14 > 72) s -= 12; // overbought chasing risk
-    else if (t.rsi14 > 65) s -= 4;
+    if (t.rsi14 >= 32 && t.rsi14 <= 52) s += 6; // healthy pullback / accumulation
+    else if (t.rsi14 < 32) s += t.trendRegime === 'downtrend' ? 0 : 8; // oversold bounce in uptrend
+    else if (t.rsi14 > 72) s -= 14; // overbought chasing risk
+    else if (t.rsi14 > 65) s -= 5;
   }
 
   // 3) MACD direction
   if (t.macdHistogram != null) {
-    if (t.macdHistogram > 0) s += 5;
+    if (t.macdHistogram > 0) s += 3;
     else s -= 4;
   }
 
   // 4) Bollinger %B entry zone
   if (t.bbPercentB != null) {
-    if (t.bbPercentB <= 0.25) s += 6;
+    if (t.bbPercentB <= 0.25) s += 4;
     else if (t.bbPercentB >= 0.92) s -= 6;
   }
 
   // 5) 12-1M Academic Momentum & Relative Strength
   if (t.momentum12Ex1Pct != null) {
-    if (t.momentum12Ex1Pct > 25) s += 10;
-    else if (t.momentum12Ex1Pct > 5) s += 5;
+    if (t.momentum12Ex1Pct > 25) s += 7;
+    else if (t.momentum12Ex1Pct > 5) s += 3;
     else if (t.momentum12Ex1Pct < -20) s -= 10;
   }
   if (t.relStrength12MPct != null) {
-    if (t.relStrength12MPct > 10) s += 6;
+    if (t.relStrength12MPct > 10) s += 4;
     else if (t.relStrength12MPct < -15) s -= 6;
   }
 
@@ -906,20 +906,20 @@ function scoreValuation(
     f.peForward != null && f.peTtm != null && f.peTtm > 0 && f.peForward > f.peTtm * 1.25;
 
   if (f.isEtf || archetype.id === 'ETF') {
-    let s = 60;
+    let s = 52;
     if (f.terPct != null) {
-      if (f.terPct <= 0.2) s += 20;
-      else if (f.terPct <= 0.4) s += 10;
-      else if (f.terPct > 0.65) s -= 12;
+      if (f.terPct <= 0.2) s += 14;
+      else if (f.terPct <= 0.35) s += 6;
+      else if (f.terPct > 0.5) s -= 14;
     }
     if (f.peTtm != null) {
-      if (f.peTtm <= 16) s += 14;
-      else if (f.peTtm <= 22) s += 5;
+      if (f.peTtm <= 16) s += 10;
+      else if (f.peTtm <= 22) s += 3;
       else if (f.peTtm > 30) s -= 10;
     }
-    if (f.dividendYieldPct != null && f.dividendYieldPct >= 2.0) s += 5;
+    if (f.dividendYieldPct != null && f.dividendYieldPct >= 2.0) s += 4;
     return {
-      score: Math.round(clamp(s, 15, 95)),
+      score: Math.round(clamp(s, 15, 90)),
       summary: f.terPct != null ? `ETF-Kostenquote TER ${f.terPct.toFixed(2)} %` : 'ETF-Bewertung',
       financialPbToJustified: null,
     };
@@ -1221,41 +1221,41 @@ function scoreValuation(
   // --- QUALITY_COMPOUNDER (Default): GARP (PEG + FCF Yield + Growth-Adjusted P/E + EV/EBITDA + P/S-to-Growth) ---
   if (f.pegRatio != null && f.pegRatio > 0 && f.pegRatio < 10) {
     count += 2.0;
-    if (f.pegRatio < 0.85) pts += 95 * 2.0;
-    else if (f.pegRatio < 1.25) pts += 82 * 2.0;
-    else if (f.pegRatio < 1.85) pts += 65 * 2.0;
-    else if (f.pegRatio < 2.6) pts += 45 * 2.0;
-    else pts += 25 * 2.0;
+    if (f.pegRatio < 0.85) pts += 90 * 2.0;
+    else if (f.pegRatio < 1.25) pts += 76 * 2.0;
+    else if (f.pegRatio < 1.8) pts += 58 * 2.0;
+    else if (f.pegRatio < 2.4) pts += 40 * 2.0;
+    else pts += 20 * 2.0;
   }
 
   if (effectivePe != null && effectivePe > 0) {
-    count += 1.5;
+    count += 1.8;
     const revG = f.revenueGrowthYoYPct ?? 0;
-    const adjPe = revG > 20 ? effectivePe * 0.72 : revG > 10 ? effectivePe * 0.85 : effectivePe;
-    let pePts = adjPe < 14 ? 92 : adjPe < 20 ? 78 : adjPe < 28 ? 62 : adjPe < 40 ? 42 : 22;
-    if (hasEarningsCliff) pePts = Math.max(18, pePts - 20);
-    pts += pePts * 1.5;
+    const adjPe = revG > 20 ? effectivePe * 0.85 : effectivePe;
+    let pePts = adjPe < 14 ? 88 : adjPe < 19 ? 72 : adjPe < 26 ? 56 : adjPe < 36 ? 38 : 18;
+    if (hasEarningsCliff) pePts = Math.max(15, pePts - 20);
+    pts += pePts * 1.8;
   } else if (f.netMarginPct != null && f.netMarginPct < 0) {
     count += 1.0;
-    pts += 32;
+    pts += 28;
   }
 
   if (f.fcfYieldPct != null) {
     count += 1.8;
-    if (f.fcfYieldPct >= 6) pts += 95 * 1.8;
-    else if (f.fcfYieldPct >= 4) pts += 82 * 1.8;
-    else if (f.fcfYieldPct >= 2) pts += 64 * 1.8;
-    else if (f.fcfYieldPct >= 0.5) pts += 45 * 1.8;
-    else pts += 18 * 1.8;
+    if (f.fcfYieldPct >= 6) pts += 90 * 1.8;
+    else if (f.fcfYieldPct >= 4) pts += 76 * 1.8;
+    else if (f.fcfYieldPct >= 2.2) pts += 58 * 1.8;
+    else if (f.fcfYieldPct >= 0.8) pts += 40 * 1.8;
+    else pts += 16 * 1.8;
   }
 
   if (f.evToEbitda != null && f.evToEbitda > 0 && f.evToEbitda < 150) {
     count += 1.2;
-    if (f.evToEbitda < 10) pts += 90 * 1.2;
-    else if (f.evToEbitda < 16) pts += 76 * 1.2;
-    else if (f.evToEbitda < 24) pts += 58 * 1.2;
-    else if (f.evToEbitda < 35) pts += 38 * 1.2;
-    else pts += 18 * 1.2;
+    if (f.evToEbitda < 10) pts += 86 * 1.2;
+    else if (f.evToEbitda < 15) pts += 72 * 1.2;
+    else if (f.evToEbitda < 22) pts += 54 * 1.2;
+    else if (f.evToEbitda < 32) pts += 34 * 1.2;
+    else pts += 16 * 1.2;
   }
 
   if (f.psRatio != null && f.psRatio > 0) {
@@ -1725,25 +1725,29 @@ function scoreAnalyst(
     return { score: null, summary: 'Kein Analystenkonsens verfügbar' };
   }
 
-  let s = 50;
-  if (f.analystRating === 'StrongBuy') s = 86;
-  else if (f.analystRating === 'Buy') s = 74;
-  else if (f.analystRating === 'Hold') s = 50;
-  else if (f.analystRating === 'Sell') s = 26;
-  else if (f.analystRating === 'StrongSell') s = 14;
+  // De-biased sell-side consensus: Wall Street averages ~65% "Buy" ratings with ~+15% target upside.
+  // Standard "Buy" is therefore calibrated near neutral (55), "Hold" is a soft sell (42), and cap is 82.
+  let s = 48;
+  if (f.analystRating === 'StrongBuy') s = 64;
+  else if (f.analystRating === 'Buy') s = 55;
+  else if (f.analystRating === 'Hold') s = 42;
+  else if (f.analystRating === 'Sell') s = 22;
+  else if (f.analystRating === 'StrongSell') s = 10;
 
   if (f.targetUpsidePct != null) {
-    if (f.targetUpsidePct >= 35) s += 12;
-    else if (f.targetUpsidePct >= 15) s += 6;
-    else if (f.targetUpsidePct < 0) s -= 12;
+    if (f.targetUpsidePct >= 45) s += 10;
+    else if (f.targetUpsidePct >= 25) s += 5;
+    else if (f.targetUpsidePct >= 12) s += 1;
+    else if (f.targetUpsidePct < -5) s -= 12;
+    else if (f.targetUpsidePct < 3) s -= 6;
   }
 
   // Slight caution if earnings are imminent (< 10 days)
   if (daysToEarnings != null && daysToEarnings >= 0 && daysToEarnings <= 10) {
-    s -= 4;
+    s -= 5;
   }
 
-  const finalScore = Math.round(clamp(s, 10, 96));
+  const finalScore = Math.round(clamp(s, 10, 82));
   const ratingMap: Record<string, string> = {
     StrongBuy: 'Strong Buy',
     Buy: 'Buy',
@@ -1764,29 +1768,29 @@ function scoreRiskAndFit(
   fit: WatchlistPortfolioFit,
   beta: number | null
 ): { score: number; summary: string } {
-  let s = 62;
+  let s = 50;
   if (t.vol1YPct != null) {
-    if (t.vol1YPct <= 22) s += 14;
-    else if (t.vol1YPct <= 35) s += 4;
-    else if (t.vol1YPct > 55) s -= 14;
-    else if (t.vol1YPct > 42) s -= 6;
+    if (t.vol1YPct <= 20) s += 12;
+    else if (t.vol1YPct <= 32) s += 4;
+    else if (t.vol1YPct > 55) s -= 16;
+    else if (t.vol1YPct > 42) s -= 8;
   }
   if (t.sharpe1Y != null) {
-    if (t.sharpe1Y >= 1.2) s += 14;
-    else if (t.sharpe1Y >= 0.5) s += 6;
+    if (t.sharpe1Y >= 1.2) s += 12;
+    else if (t.sharpe1Y >= 0.5) s += 5;
     else if (t.sharpe1Y < 0) s -= 10;
   }
   if (fit.portfolioCorrelation != null) {
-    if (fit.portfolioCorrelation < 0.35) s += 12; // strong diversifier!
-    else if (fit.portfolioCorrelation < 0.6) s += 4;
-    else if (fit.portfolioCorrelation > 0.78) s -= 8; // high overlap with portfolio beta
+    if (fit.portfolioCorrelation < 0.35) s += 10; // strong diversifier!
+    else if (fit.portfolioCorrelation < 0.55) s += 3;
+    else if (fit.portfolioCorrelation > 0.75) s -= 8; // high overlap with portfolio beta
   }
   if (fit.totalExistingExposurePct >= 5) s -= 12;
   else if (fit.totalExistingExposurePct >= 2) s -= 5;
 
   if (beta != null && beta > 1.8) s -= 6;
 
-  const finalScore = Math.round(clamp(s, 15, 96));
+  const finalScore = Math.round(clamp(s, 15, 92));
   const summary =
     fit.portfolioCorrelation != null && fit.portfolioCorrelation < 0.4
       ? `Guter Diversifikator (Korrelation ${fit.portfolioCorrelation.toFixed(2)} zum Depot)`
@@ -1803,8 +1807,8 @@ function mapScoreToRecommendation(score: number): {
   label: string;
 } {
   if (score >= 78) return { tier: 'STRONG_BUY', label: 'Starker Kauf' };
-  if (score >= 65) return { tier: 'BUY', label: 'Kauf' };
-  if (score >= 50) return { tier: 'HOLD', label: 'Beobachten' };
+  if (score >= 68) return { tier: 'BUY', label: 'Kauf' };
+  if (score >= 48) return { tier: 'HOLD', label: 'Beobachten' };
   if (score >= 36) return { tier: 'CAUTION', label: 'Abwarten' };
   return { tier: 'AVOID', label: 'Meiden' };
 }
@@ -2027,6 +2031,69 @@ export function evaluateWatchlist(
       cappedByForensicGate = true;
     }
     const dataConf = computeDataConfidence(fund, technicals, archetype);
+
+    // Conjunctive Institutional Conviction Gates (prevents linear-average buy inflation!)
+    // A real BUY requires passing ALL core pillars simultaneously (Valuation, Quality, Trend, Growth, Confidence).
+    let convictionGateReason: string | null = null;
+    const isSingleStock = !isEtf && archetype.id !== 'CRYPTO' && !missingFundamentalsOnStock;
+    const isMatureSector =
+      archetype.id === 'FINANCIAL' ||
+      archetype.id === 'REIT_UTILITY' ||
+      archetype.id === 'DEFENSIVE_INCOME';
+
+    if (isSingleStock && (tier === 'STRONG_BUY' || tier === 'BUY')) {
+      const valScore = pVal.score;
+      const qualScore = pQual.score;
+      const techScore = pTech.score;
+      const growthScore = pGrowth.score;
+      const extremeReverseDcf =
+        impliedGrowth5YPct != null &&
+        impliedGrowth5YPct >= 22 &&
+        (fund?.revenueCagr5YPct == null || impliedGrowth5YPct > fund.revenueCagr5YPct + 10);
+
+      // 1) Hard BUY Gates (if failed -> capped at HOLD with transparent diagnostic label!)
+      if (valScore == null || valScore < 56 || extremeReverseDcf) {
+        tier = 'HOLD';
+        label = 'Zu teuer';
+        convictionGateReason =
+          extremeReverseDcf && impliedGrowth5YPct != null
+            ? `Reverse DCF preist +${impliedGrowth5YPct.toFixed(1)} % p.a. 5J-Wachstum ein (kaum Sicherheitsmarge)`
+            : `Bewertung (${valScore ?? '–'}/100) bietet zu wenig Sicherheitsmarge gegenüber einem Welt-ETF`;
+      } else if (qualScore == null || qualScore < 58) {
+        tier = 'HOLD';
+        label = 'Qualität schwach';
+        convictionGateReason = `Qualität & Bilanz (${qualScore ?? '–'}/100) unter der institutionellen Kauf-Hürde (≥ 58)`;
+      } else if (techScore < 46) {
+        tier = 'HOLD';
+        label = 'Abwärtstrend';
+        convictionGateReason = `Charttechnik im Abwärtstrend (${techScore}/100) — Bodenbildung abwarten statt ins fallende Messer zu greifen`;
+      } else if (growthScore != null && growthScore < (isMatureSector ? 44 : 50)) {
+        tier = 'HOLD';
+        label = 'Wachstum schwach';
+        convictionGateReason = `Ertrags-/Umsatzdynamik (${growthScore}/100) unter Kauf-Mindesthürde`;
+      } else if (dataConf.pct < 55) {
+        tier = 'HOLD';
+        label = 'Daten begrenzt';
+        convictionGateReason = `Daten-Konfidenz nur ${dataConf.pct} % (Mindeststandard für Kauf: 55 %)`;
+      } else if (forensicFlags.length >= 2) {
+        tier = 'HOLD';
+        label = 'Prüfhinweise';
+        convictionGateReason = `${forensicFlags.length} aktive Forensik-Warnhinweise blockieren eine Kaufempfehlung`;
+      } else if (tier === 'STRONG_BUY') {
+        // 2) Stricter STRONG_BUY Gates (top-conviction elite tier only!)
+        if (
+          valScore < 68 ||
+          qualScore < 70 ||
+          techScore < 58 ||
+          (growthScore != null && growthScore < (isMatureSector ? 55 : 62)) ||
+          dataConf.pct < 72 ||
+          forensicFlags.length > 0
+        ) {
+          tier = 'BUY';
+          label = 'Kauf';
+        }
+      }
+    }
 
     // Build archetype-consistent Bull Case & Bear Case (never citing N/A metrics!)
     const bullPoints: string[] = [];
@@ -2345,10 +2412,12 @@ export function evaluateWatchlist(
     const archTag = archetype.id !== 'ETF' && archetype.id !== 'CRYPTO' ? ` · ${archetype.shortLabel}` : '';
     const executiveSummary = missingFundamentalsOnStock
       ? `Nur Technik & Depot-Fit (${compositeScore}/100${archTag}): Fundamentaldaten & Analystenkonsens fehlen — bitte „Fundamentaldaten aktualisieren“ klicken für eine vollständige Kaufbewertung.`
+      : convictionGateReason
+      ? `Kein Kauf trotz ${compositeScore}/100 (${label}${archTag}): ${convictionGateReason} — erst bei besserem Chance-Risiko-Verhältnis aktiv werden.`
       : tier === 'STRONG_BUY'
-      ? `Top-Kandidat (${compositeScore}/100${archTag}): Starke Kombination aus sektorrelevanten Fundamentaldaten, Bewertung und Trend spricht für einen gestaffelten Aufbau.`
+      ? `Top-Conviction (${compositeScore}/100${archTag}): Alle 6 Säulen inklusive Sicherheitsmarge, Qualität und Trend überzeugen — ideal für einen gestaffelten Aufbau.`
       : tier === 'BUY'
-      ? `Kaufkandidat (${compositeScore}/100${archTag}): Überzeugendes Chance-Risiko-Profil im ${archetype.label}-Raster — ideal über 2–3 Tranchen aufbauen.`
+      ? `Kaufkandidat (${compositeScore}/100${archTag}): Überzeugendes Chance-Risiko-Profil mit intakter Sicherheitsmarge im ${archetype.label}-Raster — ideal über 2–3 Tranchen aufbauen.`
       : tier === 'HOLD'
       ? `Neutral / Beobachten (${compositeScore}/100${archTag}): Stärken und Risiken halten sich im ${archetype.label}-Raster die Waage — auf klaren Trigger warten.`
       : tier === 'CAUTION'

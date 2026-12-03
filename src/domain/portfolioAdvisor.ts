@@ -559,7 +559,10 @@ export function evaluatePortfolioHoldings(
     } else if (
       !isCrypto &&
       base.hasFundamentals &&
-      base.compositeScore >= 68 &&
+      (base.isEtf
+        ? base.compositeScore >= 68 && (f?.terPct == null || f.terPct <= 0.3)
+        : (base.recommendation === 'STRONG_BUY' || base.recommendation === 'BUY') &&
+          base.compositeScore >= 68) &&
       base.portfolioFit.recommendedWeightPct >= 0.8 &&
       !isOverheated
     ) {

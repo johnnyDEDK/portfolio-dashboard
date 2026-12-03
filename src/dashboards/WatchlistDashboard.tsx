@@ -1198,13 +1198,13 @@ export function WatchlistDashboard({
             <KpiCard
               label="Kauf-Kandidaten"
               value={`${buyCount} / ${watchlistEvaluations.length}`}
-              subValue="Score ≥ 65 (Kauf / Starker Kauf)"
+              subValue="Score ≥ 68 + alle Conviction-Gates erfüllt"
               tone={buyCount > 0 ? 'positive' : 'neutral'}
               icon={<Award className="w-4 h-4 text-emerald-400" />}
               info={{
-                title: 'Kauf-Kandidaten (Score ≥ 65)',
-                body: 'Anzahl der Watchlist-Titel, die im 6-Säulen-Modell mindestens 65 von 100 Punkten erreichen (Kauf ab 65, Starker Kauf ab 78).',
-                tip: 'Auch bei hohem Score immer Earnings-Termin und bestehende ETF-Überschneidung prüfen.',
+                title: 'Kauf-Kandidaten (Score ≥ 68 + Conviction-Gates)',
+                body: 'Anzahl der Watchlist-Titel, die sowohl mindestens 68/100 Punkte erreichen als auch alle nicht-kompensatorischen Kauf-Hürden bestehen (Bewertung ≥ 56, Qualität ≥ 58, kein Abwärtstrend, Daten-Konfidenz ≥ 55 % und keine Forensik-Red-Flag).',
+                tip: 'Hohe Qualität mit zu hoher Bewertung erscheint bewusst unter „Beobachten · Zu teuer“ statt als blinde Kaufempfehlung.',
               }}
             />
             <KpiCard
