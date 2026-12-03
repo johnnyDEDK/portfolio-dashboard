@@ -61,7 +61,7 @@ function formatResearchTableRows(items: AiResearchItem[]): string[][] {
     const t = it.technicals;
     const p = it.pillars;
     return [
-      `${it.name} (${it.symbol})`,
+      `${it.name} (${it.symbol}) [${it.archetypeLabel}]`,
       `${it.compositeScore}/100`,
       it.recommendationLabel,
       `B:${p.valuation ?? '–'} Q:${p.quality ?? '–'} T:${p.technical ?? '–'} W:${p.growth ?? '–'} A:${p.analyst ?? '–'} R:${p.riskFit ?? '–'}`,

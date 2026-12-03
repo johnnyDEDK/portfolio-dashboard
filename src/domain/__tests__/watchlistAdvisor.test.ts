@@ -234,7 +234,9 @@ describe('Watchlist Investment Research Advisor', () => {
       const asml = evals.find((e) => e.security.isin === 'NL0010273215')!;
       expect(nvda.compositeScore).toBeGreaterThan(bayer.compositeScore + 15);
       expect(nvda.recommendation === 'STRONG_BUY' || nvda.recommendation === 'BUY').toBe(true);
-      expect(nvda.ruleOf40).toBeCloseTo(134.4, 0);
+      expect(nvda.archetype.id).toBe('QUALITY_COMPOUNDER');
+      expect(nvda.ruleOf40).toBeNull(); // Rule of 40 restricted to HIGH_GROWTH_TECH
+      expect(bayer.archetype.id).toBe('CYCLICAL');
       // Guard: stocks without loaded fundamentals must NEVER falsely get STRONG_BUY or BUY
       expect(amzn.hasFundamentals).toBe(false);
       expect(amzn.recommendation === 'STRONG_BUY' || amzn.recommendation === 'BUY').toBe(false);

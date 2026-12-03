@@ -44,6 +44,10 @@ import {
   type HoldingResearchEvaluation,
 } from '../domain/portfolioAdvisor';
 import {
+  isMetricApplicable,
+  type StockArchetypeProfile,
+} from '../domain/stockArchetype';
+import {
   scoreBeta,
   scoreBollingerPctB,
   scoreComposite,
@@ -1200,6 +1204,16 @@ export function WatchlistDashboard({
   );
 }
 
+const ARCHETYPE_BADGE_STYLES: Record<StockArchetypeProfile['badgeTone'], string> = {
+  amber: 'bg-amber-500/12 text-amber-300 border-amber-500/30',
+  violet: 'bg-violet-500/12 text-violet-300 border-violet-500/30',
+  emerald: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30',
+  sky: 'bg-sky-500/12 text-sky-300 border-sky-500/30',
+  teal: 'bg-teal-500/12 text-teal-300 border-teal-500/30',
+  indigo: 'bg-indigo-500/12 text-indigo-300 border-indigo-500/30',
+  slate: 'bg-slate-700/40 text-slate-300 border-slate-600/50',
+};
+
 function WatchlistCard({
   ev,
   holdingEval,
@@ -1221,6 +1235,8 @@ function WatchlistCard({
   const t = ev.technicals;
   const fit = ev.portfolioFit;
   const tax = holdingEval?.taxImpact;
+  const arch = ev.archetype;
+  const archId = arch.id;
 
   return (
     <article className="rounded-2xl bg-slate-900/90 border border-slate-800/90 overflow-hidden transition-colors hover:border-slate-700">
@@ -1249,6 +1265,14 @@ function WatchlistCard({
                 }`}
               >
                 {holdingEval ? holdingEval.holdingActionLabel : ev.recommendationLabel}
+              </span>
+              <span
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+                  ARCHETYPE_BADGE_STYLES[arch.badgeTone]
+                }`}
+                title={`${arch.label}: ${arch.primaryMetricsSummary}`}
+              >
+                {arch.shortLabel}
               </span>
               {holdingEval && (
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700/80 tabular-nums shrink-0">
@@ -1386,30 +1410,137 @@ function WatchlistCard({
         {/* Compact 4-Metric Preview Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
-            <div className="flex items-center gap-1 text-slate-400">
-              <span>KGV / PEG</span>
-              <InfoTip
-                title="KGV, PEG-Ratio & Rule of 40"
-                body="KGV (TTM) zeigt das Verhältnis von Kurs zu Jahresgewinn. PEG setzt das KGV ins Verhältnis zum Gewinnwachstum (< 1,0 günstig, 1,0–1,8 fair). Fehlt ein PEG, wird bei Tech/Software die Rule of 40 (Umsatzwachstum % + FCF-Marge %) angezeigt."
-              />
-            </div>
-            <div className="font-semibold tabular-nums mt-0.5">
-              <ColoredVal
-                text={f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
-                score={scorePe(f?.peTtm, ev.isEtf)}
-              />
-              {f?.pegRatio != null && f.pegRatio > 0 ? (
-                <>
-                  <span className="text-slate-500 font-normal"> · PEG </span>
-                  <ColoredVal text={fmtNum(f.pegRatio, 2)} score={scorePeg(f.pegRatio)} />
-                </>
-              ) : ev.ruleOf40 != null ? (
-                <>
-                  <span className="text-slate-500 font-normal"> · R40 </span>
-                  <ColoredVal text={ev.ruleOf40.toFixed(0)} score={scoreRuleOf40(ev.ruleOf40)} />
-                </>
-              ) : null}
-            </div>
+            {archId === 'FINANCIAL' ? (
+              <>
+                <div className="flex items-center gap-1 text-slate-400">
+                  <span>KBV / ROE</span>
+                  <InfoTip
+                    title="KBV relativ zum ROE (Finanzwerte)"
+                    body="Bei Banken & Versicherern ist das Verhältnis von Kurs-Buchwert (KBV) zur Eigenkapitalrendite (ROE) der zentrale Bewertungsanker — klassisches EV/EBITDA oder Debt/Equity sind hier nicht anwendbar."
+                    tip={
+                      ev.financialPbToJustified
+                        ? `Gerechtfertigtes KBV laut ROE: ~${ev.financialPbToJustified.justifiedPb.toFixed(1)}x.`
+                        : undefined
+                    }
+                  />
+                </div>
+                <div className="font-semibold tabular-nums mt-0.5">
+                  <ColoredVal
+                    text={f?.pbRatio != null ? `${fmtNum(f.pbRatio, 2)}x` : '–'}
+                    score={scorePb(f?.pbRatio, archId, f?.roePct)}
+                  />
+                  <span className="text-slate-500 font-normal"> · ROE </span>
+                  <ColoredVal
+                    text={f?.roePct != null ? `${fmtNum(f.roePct, 1)}%` : '–'}
+                    score={scoreRoe(f?.roePct, archId)}
+                  />
+                </div>
+              </>
+            ) : archId === 'HIGH_GROWTH_TECH' ? (
+              <>
+                <div className="flex items-center gap-1 text-slate-400">
+                  <span>KUV / Rule of 40</span>
+                  <InfoTip
+                    title="KUV-zu-Wachstum & Rule of 40"
+                    body="Bei High-Growth-/SaaS-Titeln ist das Kurs-Umsatz-Verhältnis im Vergleich zum Umsatzwachstum sowie die Rule of 40 (Umsatzwachstum % + FCF-Marge %) aussagekräftiger als das TTM-KGV."
+                  />
+                </div>
+                <div className="font-semibold tabular-nums mt-0.5">
+                  <ColoredVal
+                    text={f?.psRatio != null ? `${fmtNum(f.psRatio, 1)}x` : '–'}
+                    score={scorePs(f?.psRatio, archId, f?.revenueGrowthYoYPct)}
+                  />
+                  {ev.ruleOf40 != null ? (
+                    <>
+                      <span className="text-slate-500 font-normal"> · R40 </span>
+                      <ColoredVal
+                        text={ev.ruleOf40.toFixed(0)}
+                        score={scoreRuleOf40(ev.ruleOf40, archId)}
+                      />
+                    </>
+                  ) : f?.revenueGrowthYoYPct != null ? (
+                    <>
+                      <span className="text-slate-500 font-normal"> · YoY </span>
+                      <ColoredVal
+                        text={formatPercent(f.revenueGrowthYoYPct)}
+                        score={scoreRevenueGrowth(f.revenueGrowthYoYPct, archId)}
+                      />
+                    </>
+                  ) : null}
+                </div>
+              </>
+            ) : archId === 'CYCLICAL' || archId === 'REIT_UTILITY' ? (
+              <>
+                <div className="flex items-center gap-1 text-slate-400">
+                  <span>{archId === 'REIT_UTILITY' ? 'EV/EBITDA / Div.' : 'EV/EBITDA / KBV'}</span>
+                  <InfoTip
+                    title={
+                      archId === 'REIT_UTILITY'
+                        ? 'EV/EBITDA & Dividende (Versorger/REIT)'
+                        : 'EV/EBITDA & KBV (Zykliker)'
+                    }
+                    body={
+                      archId === 'REIT_UTILITY'
+                        ? 'Für kapitalintensive Versorger & REITs sind EV/EBITDA und Ausschüttungsrendite deutlich verlässlicher als TTM-KGV oder PEG.'
+                        : 'Bei Zyklikern kann ein sehr niedriges TTM-KGV eine Zyklus-Spitzen-Falle sein — EV/EBITDA und KBV bieten den stabileren Bewertungsanker.'
+                    }
+                  />
+                </div>
+                <div className="font-semibold tabular-nums mt-0.5">
+                  <ColoredVal
+                    text={f?.evToEbitda != null ? `${fmtNum(f.evToEbitda, 1)}x` : '–'}
+                    score={scoreEvEbitda(f?.evToEbitda, archId)}
+                  />
+                  {archId === 'REIT_UTILITY' ? (
+                    <>
+                      <span className="text-slate-500 font-normal"> · Div </span>
+                      <ColoredVal
+                        text={f?.dividendYieldPct != null ? `${fmtNum(f.dividendYieldPct, 1)}%` : '–'}
+                        score={scoreDividendYield(f?.dividendYieldPct, archId)}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-slate-500 font-normal"> · KBV </span>
+                      <ColoredVal
+                        text={f?.pbRatio != null ? `${fmtNum(f.pbRatio, 1)}x` : '–'}
+                        score={scorePb(f?.pbRatio, archId)}
+                      />
+                    </>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-1 text-slate-400">
+                  <span>KGV / PEG</span>
+                  <InfoTip
+                    title="KGV & PEG-Ratio (GARP)"
+                    body="KGV (TTM) zeigt das Verhältnis von Kurs zu Jahresgewinn. PEG setzt das KGV ins Verhältnis zum Gewinnwachstum (< 1,0 günstig, 1,0–1,8 fair)."
+                  />
+                </div>
+                <div className="font-semibold tabular-nums mt-0.5">
+                  <ColoredVal
+                    text={f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
+                    score={scorePe(f?.peTtm, ev.isEtf, archId)}
+                  />
+                  {f?.pegRatio != null && f.pegRatio > 0 && isMetricApplicable(archId, 'pegRatio') ? (
+                    <>
+                      <span className="text-slate-500 font-normal"> · PEG </span>
+                      <ColoredVal text={fmtNum(f.pegRatio, 2)} score={scorePeg(f.pegRatio, archId)} />
+                    </>
+                  ) : f?.fcfYieldPct != null && isMetricApplicable(archId, 'fcfYieldPct') ? (
+                    <>
+                      <span className="text-slate-500 font-normal"> · FCF </span>
+                      <ColoredVal
+                        text={`${fmtNum(f.fcfYieldPct, 1)}%`}
+                        score={scoreFcfYield(f.fcfYieldPct, archId)}
+                      />
+                    </>
+                  ) : null}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
@@ -1634,12 +1765,25 @@ function WatchlistCard({
 
           {/* 1. 6-Pillar Score Breakdown */}
           <div className="space-y-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              <span>6-Säulen-Bewertungsmodell</span>
-              <InfoTip
-                title="Gewichtung der 6 Säulen"
-                body="Der Gesamt-Score (0–100) ist der gewichtete Durchschnitt aller verfügbaren Säulen. Fehlen einzelne Daten (z. B. bei ETFs), werden die Gewichte automatisch auf die verfügbaren Säulen normiert."
-              />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <span>6-Säulen-Bewertungsmodell</span>
+                <span
+                  className={`normal-case tracking-normal text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                    ARCHETYPE_BADGE_STYLES[arch.badgeTone]
+                  }`}
+                >
+                  Raster: {arch.label}
+                </span>
+                <InfoTip
+                  title={`Bewertungs-Raster: ${arch.label}`}
+                  body={`${arch.description} Primäre Kennzahlen: ${arch.primaryMetricsSummary}.${
+                    arch.excludedMetricsSummary
+                      ? ` Bewusst als n/a ausgeblendet (neutral): ${arch.excludedMetricsSummary}.`
+                      : ''
+                  }`}
+                />
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {ev.pillars.map((p) => {
@@ -1679,6 +1823,12 @@ function WatchlistCard({
                 );
               })}
             </div>
+            {arch.dataGapCaveat && (
+              <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 px-3 py-1.5 text-[11px] text-slate-400 leading-snug flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400/80 shrink-0 mt-0.5" />
+                <span>{arch.dataGapCaveat}</span>
+              </div>
+            )}
           </div>
 
           {/* 2. Embedded Technical Chart: Price + SMA 50 + SMA 200 */}
@@ -1813,118 +1963,130 @@ function WatchlistCard({
                     value={
                       <ColoredVal
                         text={f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
-                        score={scorePe(f?.peTtm, ev.isEtf)}
+                        score={scorePe(f?.peTtm, ev.isEtf, archId)}
                       />
                     }
                     info={{
                       title: 'Kurs-Gewinn-Verhältnis (KGV / P/E TTM)',
-                      body: 'Verhältnis von aktuellem Aktienkurs zum Gewinn pro Aktie der letzten 12 Monate (Trailing Twelve Months). Zeigt, mit dem Wievielfachen des Jahresgewinns das Unternehmen bewertet ist.',
+                      body: 'Verhältnis von aktuellem Aktienkurs zum Gewinn pro Aktie der letzten 12 Monate (Trailing Twelve Months). Die Farbskala passt sich automatisch an den Bewertungs-Archetyp an (z. B. enger bei Banken, Zyklus-Hoch-Dämpfer bei Zyklikern).',
                       formula: 'Aktienkurs ÷ Gewinn je Aktie (TTM)',
-                      tip: 'Stark wachsende Tech-Aktien haben oft höhere KGVs — immer zusammen mit PEG-Ratio und FCF-Rendite lesen.',
                     }}
                   />
                   <MetricLine
-                    label="PEG-Ratio (GARP)"
-                    value={<ColoredVal text={fmtNum(f?.pegRatio, 2)} score={scorePeg(f?.pegRatio)} />}
+                    label={`PEG-Ratio${!isMetricApplicable(archId, 'pegRatio') && !ev.isEtf ? ' (n/a)' : ' (GARP)'}`}
+                    value={
+                      <ColoredVal
+                        text={fmtNum(f?.pegRatio, 2)}
+                        score={scorePeg(f?.pegRatio, archId)}
+                        className={!isMetricApplicable(archId, 'pegRatio') ? 'text-slate-500 font-normal' : undefined}
+                      />
+                    }
                     info={{
                       title: 'PEG-Ratio (Price/Earnings-to-Growth)',
-                      body: 'Setzt das KGV ins Verhältnis zum Gewinnwachstum (bekannt durch Peter Lynch / GARP = Growth at a Reasonable Price).',
+                      body: 'Setzt das KGV ins Verhältnis zum Gewinnwachstum (GARP). Bei Zyklikern, Versorgern/REITs und ETFs strukturell nicht aussagekräftig und daher neutral gestellt.',
                       formula: 'KGV ÷ jährliches EPS-Wachstum (%)',
-                      tip: 'Unter 1,0 gilt als günstig für das gelieferte Wachstum; 1,0–1,8 fair; über 2,5 teuer.',
                     }}
                   />
                   <MetricLine
-                    label="EV / EBITDA"
+                    label={`EV / EBITDA${!isMetricApplicable(archId, 'evToEbitda') && !ev.isEtf ? ' (n/a)' : ''}`}
                     value={
                       <ColoredVal
                         text={f?.evToEbitda != null ? `${fmtNum(f.evToEbitda, 1)}x` : '–'}
-                        score={scoreEvEbitda(f?.evToEbitda)}
+                        score={scoreEvEbitda(f?.evToEbitda, archId)}
+                        className={!isMetricApplicable(archId, 'evToEbitda') ? 'text-slate-500 font-normal' : undefined}
                       />
                     }
                     info={{
                       title: 'Enterprise Value / EBITDA',
-                      body: 'Unternehmenswert (inkl. Schulden minus Cash) geteilt durch das operative Ergebnis vor Zinsen, Steuern und Abschreibungen. Macht Unternehmen mit unterschiedlicher Verschuldung vergleichbar.',
-                      tip: 'Unter 12x gilt oft als günstig, 12–20x solide, über 25x ambitioniert.',
+                      body: 'Unternehmenswert (inkl. Schulden minus Cash) geteilt durch das operative Ergebnis vor Zinsen, Steuern und Abschreibungen. Bei Banken/Versicherern bilanziell nicht anwendbar (neutral).',
                     }}
                   />
                   <MetricLine
-                    label="KUV (P/S) / KBV"
+                    label={
+                      archId === 'FINANCIAL' && ev.financialPbToJustified
+                        ? `KUV (n/a) / KBV (fair ~${ev.financialPbToJustified.justifiedPb.toFixed(1)}x)`
+                        : 'KUV (P/S) / KBV'
+                    }
                     value={
                       <MetricPair
                         aText={fmtNum(f?.psRatio, 1, 'x')}
-                        aScore={scorePs(f?.psRatio)}
+                        aScore={scorePs(f?.psRatio, archId, f?.revenueGrowthYoYPct)}
                         bText={fmtNum(f?.pbRatio, 1, 'x')}
-                        bScore={scorePb(f?.pbRatio)}
+                        bScore={scorePb(f?.pbRatio, archId, f?.roePct)}
                       />
                     }
                     info={{
                       title: 'KUV (Kurs-Umsatz) & KBV (Kurs-Buchwert)',
-                      body: 'KUV misst die Bewertung relativ zum Jahresumsatz (wichtig bei wachsenden Software-/Cloud-Aktien mit geringem GAAP-Gewinn). KBV vergleicht Börsenwert mit dem Eigenkapital.',
-                      tip: 'Als Faustregel sollte KUV ÷ Umsatzwachstum (%) unter 0,35 liegen.',
+                      body: 'KUV ist primär für High-Growth/SaaS relevant (relativ zum Umsatzwachstum). KBV ist der zentrale Anker für Finanzwerte (relativ zum ROE bewertet), Zykliker und REITs/Versorger.',
                     }}
                   />
                   <MetricLine
-                    label="FCF-Rendite"
+                    label={`FCF-Rendite${!isMetricApplicable(archId, 'fcfYieldPct') && !ev.isEtf ? ' (n/a)' : ''}`}
                     value={
                       <ColoredVal
                         text={fmtNum(f?.fcfYieldPct, 1, ' %')}
-                        score={scoreFcfYield(f?.fcfYieldPct)}
+                        score={scoreFcfYield(f?.fcfYieldPct, archId)}
+                        className={!isMetricApplicable(archId, 'fcfYieldPct') ? 'text-slate-500 font-normal' : undefined}
                       />
                     }
                     info={{
                       title: 'Free-Cashflow-Rendite (FCF Yield)',
-                      body: 'Frei verfügbarer Cashflow der letzten 12 Monate geteilt durch die Marktkapitalisierung. Schwerer manipulierbar als buchhalterische Gewinne.',
+                      body: 'Frei verfügbarer Cashflow der letzten 12 Monate geteilt durch die Marktkapitalisierung. Bei Banken/Versicherern wegen operativer Einlagen-/Prämienflüsse nicht anwendbar.',
                       formula: 'Free Cash Flow (TTM) ÷ Marktkapitalisierung',
-                      tip: 'Über 4–5 % ist sehr stark (hohe echte Ertragskraft für Rückkäufe, Dividenden oder Wachstum).',
                     }}
                   />
                   <MetricLine
-                    label="ROIC / ROE"
+                    label={archId === 'FINANCIAL' ? 'ROIC (n/a) / ROE' : 'ROIC / ROE'}
                     value={
                       <MetricPair
                         aText={fmtNum(f?.roicPct, 1, '%')}
-                        aScore={scoreRoic(f?.roicPct)}
+                        aScore={scoreRoic(f?.roicPct, archId)}
                         bText={fmtNum(f?.roePct, 1, '%')}
-                        bScore={scoreRoe(f?.roePct)}
+                        bScore={scoreRoe(f?.roePct, archId)}
                       />
                     }
                     info={{
                       title: 'ROIC & ROE (Kapitalrenditen)',
-                      body: 'ROIC (Return on Invested Capital) misst die Verzinsung des gesamten eingesetzten Kapitals (Eigen- + Fremdkapital) — das zentrale Qualitätsmaß von Warren Buffett. ROE misst die Eigenkapitalrendite.',
-                      tip: 'ROIC dauerhaft > 15 % signalisiert einen starken wirtschaftlichen Burggraben (Moat).',
+                      body: 'ROIC misst die Verzinsung des gesamten eingesetzten Kapitals (zentral für Compounder & Industrie). Bei Banken & Versicherern ist stattdessen die Eigenkapitalrendite (ROE) der maßgebliche Qualitäts-Anker.',
                     }}
                   />
                   <MetricLine
-                    label="Brutto- / Op. Marge"
+                    label={
+                      !isMetricApplicable(archId, 'grossMarginPct') && !ev.isEtf
+                        ? 'Brutto (n/a) / Op. Marge'
+                        : 'Brutto- / Op. Marge'
+                    }
                     value={
                       <MetricPair
                         aText={fmtNum(f?.grossMarginPct, 1, '%')}
-                        aScore={scoreGrossMargin(f?.grossMarginPct)}
+                        aScore={scoreGrossMargin(f?.grossMarginPct, archId)}
                         bText={fmtNum(f?.operatingMarginPct, 1, '%')}
-                        bScore={scoreOperatingMargin(f?.operatingMarginPct)}
+                        bScore={scoreOperatingMargin(f?.operatingMarginPct, archId)}
                       />
                     }
                     info={{
                       title: 'Bruttomarge & Operative Marge',
-                      body: 'Die Bruttomarge zeigt die Preissetzungsmacht nach direkten Herstellungskosten; die operative Marge zeigt, wie viel vom Umsatz im Kerngeschäft als Gewinn hängen bleibt.',
-                      tip: 'Software/SaaS oft > 65 % Bruttomarge; klassische Industrie oft 25–45 %.',
+                      body: 'Schwellenwerte passen sich automatisch an die Branche an (z. B. > 65 % bei Software vs. 20–40 % bei Zyklikern; bei Finanzwerten nicht anwendbar).',
                     }}
                   />
                   <MetricLine
-                    label="FCF-Marge / Rule of 40"
+                    label={
+                      archId === 'HIGH_GROWTH_TECH'
+                        ? 'FCF-Marge / Rule of 40'
+                        : 'FCF-Marge / R40 (n/a)'
+                    }
                     value={
                       <MetricPair
                         aText={fmtNum(f?.fcfMarginPct, 1, '%')}
-                        aScore={scoreFcfMargin(f?.fcfMarginPct)}
+                        aScore={scoreFcfMargin(f?.fcfMarginPct, archId)}
                         bText={ev.ruleOf40 != null ? ev.ruleOf40.toFixed(0) : '–'}
-                        bScore={scoreRuleOf40(ev.ruleOf40)}
+                        bScore={scoreRuleOf40(ev.ruleOf40, archId)}
                       />
                     }
                     info={{
                       title: 'FCF-Marge & Rule of 40',
-                      body: 'Die FCF-Marge zeigt, wie viel Prozent vom Umsatz als echter freier Cashflow ankommt. Die Rule of 40 (Standard für Tech-/SaaS-Aktien) addiert Umsatzwachstum (%) und FCF-Marge (%).',
+                      body: 'Die Rule of 40 (Umsatzwachstum % + FCF-Marge %) wird ausschließlich für High-Growth-/SaaS-Aktien berechnet und bewertet — nicht für Banken, Versicherer, Versorger oder Zykliker.',
                       formula: 'Rule of 40 = Umsatzwachstum YoY (%) + FCF-Marge (%)',
-                      tip: 'Ab 40 Punkten stark, ab 60 Punkten Weltklasse-Balance aus Wachstum und Profitabilität.',
                     }}
                   />
                   <MetricLine
@@ -1932,30 +2094,35 @@ function WatchlistCard({
                     value={
                       <MetricPair
                         aText={f?.revenueGrowthYoYPct != null ? formatPercent(f.revenueGrowthYoYPct) : '–'}
-                        aScore={scoreRevenueGrowth(f?.revenueGrowthYoYPct)}
+                        aScore={scoreRevenueGrowth(f?.revenueGrowthYoYPct, archId)}
                         bText={f?.epsGrowthYoYPct != null ? formatPercent(f.epsGrowthYoYPct) : '–'}
-                        bScore={scoreEpsGrowth(f?.epsGrowthYoYPct)}
+                        bScore={scoreEpsGrowth(f?.epsGrowthYoYPct, archId)}
                       />
                     }
                     info={{
                       title: 'Umsatz- & Gewinnwachstum (YoY)',
-                      body: 'Veränderung von Jahresumsatz und verwässertem Gewinn je Aktie (EPS) im Vergleich zum Vorjahr (TTM).',
-                      tip: 'Wächst EPS schneller als der Umsatz (Operating Leverage), verbessert sich die Profitabilität überproportional.',
+                      body: 'Veränderung von Jahresumsatz und verwässertem EPS (TTM). Reife Branchen (Finanzen, Versorger, Defensiv) werden nicht für moderates 4–10%-Wachstum abgestraft; Zykliker-Spitzen (> 65 %) werden gedämpft.',
                     }}
                   />
                   <MetricLine
-                    label="Debt/Equity / Cur. Ratio"
+                    label={
+                      !isMetricApplicable(archId, 'debtToEquity') && !ev.isEtf
+                        ? 'Debt/Eq. / Cur. (n/a)'
+                        : !isMetricApplicable(archId, 'currentRatio') && !ev.isEtf
+                        ? 'Debt/Eq. / Cur. (n/a)'
+                        : 'Debt/Equity / Cur. Ratio'
+                    }
                     value={
                       <MetricPair
                         aText={fmtNum(f?.debtToEquity, 2)}
-                        aScore={scoreDebtToEquity(f?.debtToEquity)}
+                        aScore={scoreDebtToEquity(f?.debtToEquity, archId)}
                         bText={fmtNum(f?.currentRatio, 2)}
-                        bScore={scoreCurrentRatio(f?.currentRatio)}
+                        bScore={scoreCurrentRatio(f?.currentRatio, archId)}
                       />
                     }
                     info={{
                       title: 'Verschuldungsgrad & Liquidität',
-                      body: 'Debt/Equity = Gesamtverschuldung ÷ Eigenkapital (unter 0,5 sehr solide, über 1,5 erhöht). Current Ratio = kurzfristiges Umlaufvermögen ÷ kurzfristige Schulden (über 1,5 komfortabel).',
+                      body: 'Bei Banken & Versicherern sind Debt/Equity und Current Ratio wegen Kundeneinlagen/Rückstellungen nicht anwendbar (neutral). Bei Versorgern & REITs ist höheres D/E (0,8–2,0) strukturell normal.',
                     }}
                   />
                   <MetricLine
@@ -1966,12 +2133,12 @@ function WatchlistCard({
                           aText={fmtNum(f?.terPct, 2, ' %')}
                           aScore={scoreTer(f?.terPct)}
                           bText={fmtNum(f?.dividendYieldPct, 2, ' %')}
-                          bScore={scoreDividendYield(f?.dividendYieldPct)}
+                          bScore={scoreDividendYield(f?.dividendYieldPct, archId)}
                         />
                       ) : (
                         <ColoredVal
                           text={fmtNum(f?.dividendYieldPct, 2, ' %')}
-                          score={scoreDividendYield(f?.dividendYieldPct)}
+                          score={scoreDividendYield(f?.dividendYieldPct, archId)}
                         />
                       )
                     }
@@ -1979,7 +2146,7 @@ function WatchlistCard({
                       title: ev.isEtf ? 'ETF TER & Ausschüttungsrendite' : 'Dividendenrendite',
                       body: ev.isEtf
                         ? 'TER (Total Expense Ratio) sind die laufenden jährlichen Fondskosten; daneben die aktuelle Ausschüttungsrendite.'
-                        : 'Aktuelle jährliche Dividende im Verhältnis zum Aktienkurs. Bei Wachstumsaktien oft 0 %, da Gewinne reinvestiert werden.',
+                        : 'Aktuelle jährliche Dividende im Verhältnis zum Aktienkurs. Primäre Kennzahl bei Finanzwerten, Versorgern/REITs und Defensivtiteln; bei Wachstumsaktien neutral.',
                     }}
                   />
                 </div>

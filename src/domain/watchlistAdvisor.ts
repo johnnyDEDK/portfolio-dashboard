@@ -4,6 +4,12 @@ import { canonicalizeCompanyName } from './etfDataMapper';
 import { computeLookThroughReport } from './lookthrough';
 import type { LiveEtfData } from './etfDataMapper';
 import { isoToEpochDay } from './currency';
+import {
+  classifyStockArchetype,
+  computeFinancialPbToJustifiedRatio,
+  isMetricApplicable,
+  type StockArchetypeProfile,
+} from './stockArchetype';
 
 export type RecommendationTier = 'STRONG_BUY' | 'BUY' | 'HOLD' | 'CAUTION' | 'AVOID';
 
@@ -83,6 +89,8 @@ export interface WatchlistEvaluation {
   security: Security;
   fundamentalsKey: string;
   fundamentals: SecurityFundamentals | null;
+  archetype: StockArchetypeProfile;
+  financialPbToJustified: { justifiedPb: number; pbToJustified: number } | null;
   isEtf: boolean;
   technicals: WatchlistTechnicals;
   portfolioFit: WatchlistPortfolioFit;
@@ -622,8 +630,15 @@ function scoreTechnicals(t: WatchlistTechnicals): { score: number; summary: stri
   return { score: finalScore, summary: regimeText[t.trendRegime] };
 }
 
-function scoreValuation(f: SecurityFundamentals): { score: number | null; summary: string } {
-  if (f.isEtf) {
+function scoreValuation(
+  f: SecurityFundamentals,
+  archetype: StockArchetypeProfile
+): {
+  score: number | null;
+  summary: string;
+  financialPbToJustified: { justifiedPb: number; pbToJustified: number } | null;
+} {
+  if (f.isEtf || archetype.id === 'ETF') {
     let s = 60;
     if (f.terPct != null) {
       if (f.terPct <= 0.2) s += 20;
@@ -639,39 +654,308 @@ function scoreValuation(f: SecurityFundamentals): { score: number | null; summar
     return {
       score: Math.round(clamp(s, 15, 95)),
       summary: f.terPct != null ? `ETF-Kostenquote TER ${f.terPct.toFixed(2)} %` : 'ETF-Bewertung',
+      financialPbToJustified: null,
     };
   }
 
   let pts = 0;
   let count = 0;
+  let financialPbToJustified: { justifiedPb: number; pbToJustified: number } | null = null;
 
-  // 1) PEG Ratio (Peter Lynch GARP gold standard)
-  if (f.pegRatio != null && f.pegRatio > 0 && f.pegRatio < 10) {
-    count += 2;
-    if (f.pegRatio < 0.8) pts += 95 * 2;
-    else if (f.pegRatio < 1.2) pts += 82 * 2;
-    else if (f.pegRatio < 1.8) pts += 65 * 2;
-    else if (f.pegRatio < 2.5) pts += 45 * 2;
-    else pts += 25 * 2;
+  // --- FINANCIAL (Banks / Insurers): Justified P/B vs. ROE + Financial P/E + Dividend Yield ---
+  if (archetype.id === 'FINANCIAL') {
+    financialPbToJustified = computeFinancialPbToJustifiedRatio(f.pbRatio, f.roePct);
+    if (financialPbToJustified) {
+      count += 2.4;
+      const r = financialPbToJustified.pbToJustified;
+      if (r <= 0.78) pts += 94 * 2.4;
+      else if (r <= 1.0) pts += 80 * 2.4;
+      else if (r <= 1.25) pts += 62 * 2.4;
+      else if (r <= 1.5) pts += 42 * 2.4;
+      else pts += 24 * 2.4;
+    } else if (f.pbRatio != null && f.pbRatio > 0) {
+      count += 1.6;
+      if (f.pbRatio < 1.0) pts += 88 * 1.6;
+      else if (f.pbRatio < 1.6) pts += 72 * 1.6;
+      else if (f.pbRatio < 2.4) pts += 54 * 1.6;
+      else pts += 30 * 1.6;
+    }
+
+    if (f.peTtm != null && f.peTtm > 0) {
+      count += 1.8;
+      if (f.peTtm < 9) pts += 92 * 1.8;
+      else if (f.peTtm < 13) pts += 78 * 1.8;
+      else if (f.peTtm < 17) pts += 60 * 1.8;
+      else if (f.peTtm < 22) pts += 40 * 1.8;
+      else pts += 22 * 1.8;
+    } else if (f.netMarginPct != null && f.netMarginPct < 0) {
+      count += 1.2;
+      pts += 22 * 1.2;
+    }
+
+    if (f.dividendYieldPct != null && f.dividendYieldPct > 0) {
+      count += 1.2;
+      if (f.dividendYieldPct >= 3.0 && f.dividendYieldPct <= 7.5) pts += 88 * 1.2;
+      else if (f.dividendYieldPct >= 1.5 && f.dividendYieldPct < 3.0) pts += 72 * 1.2;
+      else if (f.dividendYieldPct > 7.5 && f.dividendYieldPct <= 9.5) pts += 58 * 1.2;
+      else if (f.dividendYieldPct > 9.5) pts += 36 * 1.2; // yield trap risk
+      else pts += 54 * 1.2;
+    }
+
+    if (count === 0) return { score: null, summary: 'Keine Finanz-Bewertungsdaten', financialPbToJustified };
+    const score = Math.round(clamp(pts / count, 10, 96));
+    const summary = financialPbToJustified
+      ? score >= 75
+        ? `Attraktives KBV relativ zum ROE (faires KBV ~${financialPbToJustified.justifiedPb.toFixed(1)}x)`
+        : score >= 55
+        ? `Fair bewertet im Verhältnis zur Eigenkapitalrendite (faires KBV ~${financialPbToJustified.justifiedPb.toFixed(1)}x)`
+        : `Aufschlag zum fairen KBV (~${financialPbToJustified.justifiedPb.toFixed(1)}x) — wenig Sicherheitsmarge`
+      : score >= 75
+      ? 'Attraktive Finanzwert-Bewertung (KGV/KBV)'
+      : score >= 55
+      ? 'Faire Bank-/Versicherungs-Bewertung'
+      : 'Ambitionierte Bewertung für einen Finanzwert';
+    return { score, summary, financialPbToJustified };
   }
 
-  // 2) P/E TTM (growth-aware!)
+  // --- HIGH_GROWTH_TECH (SaaS / Cloud / Deep Tech): P/S-to-Growth + PEG + FCF Yield (caution on TTM P/E) ---
+  if (archetype.id === 'HIGH_GROWTH_TECH') {
+    if (f.psRatio != null && f.psRatio > 0) {
+      count += 2.2;
+      const g = Math.max(5, f.revenueGrowthYoYPct ?? 5);
+      const psToGrowth = f.psRatio / g;
+      if (psToGrowth < 0.22) pts += 92 * 2.2;
+      else if (psToGrowth < 0.38) pts += 76 * 2.2;
+      else if (psToGrowth < 0.58) pts += 56 * 2.2;
+      else if (psToGrowth < 0.85) pts += 36 * 2.2;
+      else pts += 18 * 2.2;
+    }
+
+    if (f.pegRatio != null && f.pegRatio > 0 && f.pegRatio < 10) {
+      count += 1.4;
+      if (f.pegRatio < 1.0) pts += 92 * 1.4;
+      else if (f.pegRatio < 1.5) pts += 78 * 1.4;
+      else if (f.pegRatio < 2.2) pts += 60 * 1.4;
+      else if (f.pegRatio < 3.0) pts += 42 * 1.4;
+      else pts += 24 * 1.4;
+    }
+
+    if (f.fcfYieldPct != null) {
+      count += 1.0;
+      if (f.fcfYieldPct >= 4.0) pts += 90 * 1.0;
+      else if (f.fcfYieldPct >= 2.0) pts += 74 * 1.0;
+      else if (f.fcfYieldPct >= 0.5) pts += 58 * 1.0;
+      else if (f.fcfYieldPct >= -1.0) pts += 44 * 1.0;
+      else pts += 24 * 1.0;
+    }
+
+    // Only apply modest weight to positive TTM P/E; never harshly punish reinvesting high-growth stocks for negative GAAP P/E
+    if (f.peTtm != null && f.peTtm > 0) {
+      count += 0.6;
+      const revG = f.revenueGrowthYoYPct ?? 0;
+      const adjPe = revG > 25 ? f.peTtm * 0.6 : revG > 15 ? f.peTtm * 0.75 : f.peTtm;
+      if (adjPe < 25) pts += 84 * 0.6;
+      else if (adjPe < 40) pts += 66 * 0.6;
+      else if (adjPe < 65) pts += 46 * 0.6;
+      else pts += 28 * 0.6;
+    }
+
+    if (count === 0) return { score: null, summary: 'Keine Wachstums-Bewertungsdaten', financialPbToJustified: null };
+    const score = Math.round(clamp(pts / count, 10, 96));
+    const summary =
+      score >= 75
+        ? 'Attraktives KUV-zu-Wachstums-Verhältnis (High-Growth)'
+        : score >= 55
+        ? 'Faire Wachstums-Bewertung gemessen am Umsatztempo'
+        : 'Hohes Umsatz-Multiple — starkes Wachstum bereits eingepreist';
+    return { score, summary, financialPbToJustified: null };
+  }
+
+  // --- CYCLICAL (Shipping, Energy, Materials, Autos, Industrials): EV/EBITDA + P/B + FCF Yield + Cycle-Peak Guard ---
+  if (archetype.id === 'CYCLICAL') {
+    const isPeakTrapRisk =
+      f.peTtm != null &&
+      f.peTtm > 0 &&
+      f.peTtm < 7 &&
+      ((f.epsGrowthYoYPct != null && f.epsGrowthYoYPct > 35) ||
+        (f.revenueGrowthYoYPct != null && f.revenueGrowthYoYPct > 25));
+
+    if (f.evToEbitda != null && f.evToEbitda > 0 && f.evToEbitda < 100) {
+      count += 2.2;
+      if (f.evToEbitda < 6) pts += (isPeakTrapRisk ? 64 : 88) * 2.2;
+      else if (f.evToEbitda < 10) pts += 76 * 2.2;
+      else if (f.evToEbitda < 14) pts += 58 * 2.2;
+      else if (f.evToEbitda < 20) pts += 38 * 2.2;
+      else pts += 20 * 2.2;
+    }
+
+    if (f.pbRatio != null && f.pbRatio > 0) {
+      count += 1.8;
+      if (f.pbRatio < 1.0) pts += 90 * 1.8;
+      else if (f.pbRatio < 1.6) pts += 74 * 1.8;
+      else if (f.pbRatio < 2.5) pts += 56 * 1.8;
+      else if (f.pbRatio < 4.0) pts += 38 * 1.8;
+      else pts += 22 * 1.8;
+    }
+
+    if (f.fcfYieldPct != null) {
+      count += 1.6;
+      if (f.fcfYieldPct >= 7) pts += (isPeakTrapRisk ? 70 : 92) * 1.6;
+      else if (f.fcfYieldPct >= 4) pts += 76 * 1.6;
+      else if (f.fcfYieldPct >= 1.5) pts += 56 * 1.6;
+      else if (f.fcfYieldPct >= 0) pts += 38 * 1.6;
+      else pts += 20 * 1.6;
+    }
+
+    if (f.peTtm != null && f.peTtm > 0) {
+      count += 0.8;
+      if (isPeakTrapRisk) {
+        // Classic cyclical trap: ultra-low TTM P/E on surging EPS -> neutral/cautious, NOT 92/100!
+        pts += 48 * 0.8;
+      } else if (f.peTtm < 10) pts += 82 * 0.8;
+      else if (f.peTtm < 16) pts += 68 * 0.8;
+      else if (f.peTtm < 24) pts += 50 * 0.8;
+      else pts += 30 * 0.8;
+    }
+
+    if (count === 0) return { score: null, summary: 'Keine Zykliker-Bewertungsdaten', financialPbToJustified: null };
+    const score = Math.round(clamp(pts / count, 10, 94));
+    const summary = isPeakTrapRisk
+      ? 'Zyklus-Hoch-Vorsicht: Niedriges TTM-KGV kann Spitzengewinne spiegeln'
+      : score >= 75
+      ? 'Günstige Substanz-/EV-EBITDA-Bewertung im Zyklus'
+      : score >= 55
+      ? 'Solide Zykliker-Bewertung (EV/EBITDA & KBV)'
+      : 'Ambitionierte Zykliker-Bewertung — Zyklusrisiko beachten';
+    return { score, summary, financialPbToJustified: null };
+  }
+
+  // --- REIT_UTILITY (Utilities, Renewables, Infrastructure, REITs): EV/EBITDA + Dividend + P/B + FCF ---
+  if (archetype.id === 'REIT_UTILITY') {
+    if (f.evToEbitda != null && f.evToEbitda > 0 && f.evToEbitda < 100) {
+      count += 2.0;
+      if (f.evToEbitda < 10) pts += 88 * 2.0;
+      else if (f.evToEbitda < 14) pts += 74 * 2.0;
+      else if (f.evToEbitda < 18) pts += 58 * 2.0;
+      else if (f.evToEbitda < 23) pts += 40 * 2.0;
+      else pts += 22 * 2.0;
+    }
+
+    if (f.dividendYieldPct != null && f.dividendYieldPct > 0) {
+      count += 1.8;
+      if (f.dividendYieldPct >= 3.5 && f.dividendYieldPct <= 7.5) pts += 90 * 1.8;
+      else if (f.dividendYieldPct >= 2.0 && f.dividendYieldPct < 3.5) pts += 74 * 1.8;
+      else if (f.dividendYieldPct > 7.5 && f.dividendYieldPct <= 9.5) pts += 56 * 1.8;
+      else if (f.dividendYieldPct > 9.5) pts += 34 * 1.8;
+      else pts += 50 * 1.8;
+    }
+
+    if (f.pbRatio != null && f.pbRatio > 0) {
+      count += 1.4;
+      if (f.pbRatio < 1.2) pts += 86 * 1.4;
+      else if (f.pbRatio < 2.0) pts += 70 * 1.4;
+      else if (f.pbRatio < 3.0) pts += 52 * 1.4;
+      else pts += 30 * 1.4;
+    }
+
+    if (f.peTtm != null && f.peTtm > 0) {
+      count += 1.0;
+      if (f.peTtm < 15) pts += 86 * 1.0;
+      else if (f.peTtm < 22) pts += 70 * 1.0;
+      else if (f.peTtm < 30) pts += 52 * 1.0;
+      else pts += 30 * 1.0;
+    }
+
+    if (f.fcfYieldPct != null) {
+      count += 1.0;
+      if (f.fcfYieldPct >= 4.5) pts += 86 * 1.0;
+      else if (f.fcfYieldPct >= 2.0) pts += 68 * 1.0;
+      else if (f.fcfYieldPct >= 0) pts += 50 * 1.0;
+      else pts += 32 * 1.0; // Heavy capex buildout is common for renewables/utilities
+    }
+
+    if (count === 0) return { score: null, summary: 'Keine Infrastruktur-Bewertungsdaten', financialPbToJustified: null };
+    const score = Math.round(clamp(pts / count, 10, 95));
+    const summary =
+      score >= 75
+        ? 'Attraktive Versorger-/REIT-Bewertung (EV/EBITDA & Dividende)'
+        : score >= 55
+        ? 'Faire Infrastruktur-/Ausschüttungs-Bewertung'
+        : 'Hohe Bewertung — Zins- & Capex-Risiko beachten';
+    return { score, summary, financialPbToJustified: null };
+  }
+
+  // --- DEFENSIVE_INCOME (Staples, Telecom, Mature Dividend): FCF Yield + P/E + EV/EBITDA + Dividend ---
+  if (archetype.id === 'DEFENSIVE_INCOME') {
+    if (f.fcfYieldPct != null) {
+      count += 2.0;
+      if (f.fcfYieldPct >= 6) pts += 94 * 2.0;
+      else if (f.fcfYieldPct >= 4) pts += 80 * 2.0;
+      else if (f.fcfYieldPct >= 2.5) pts += 64 * 2.0;
+      else if (f.fcfYieldPct >= 1.0) pts += 44 * 2.0;
+      else pts += 22 * 2.0;
+    }
+
+    if (f.peTtm != null && f.peTtm > 0) {
+      count += 1.8;
+      if (f.peTtm < 14) pts += 92 * 1.8;
+      else if (f.peTtm < 20) pts += 76 * 1.8;
+      else if (f.peTtm < 27) pts += 58 * 1.8;
+      else if (f.peTtm < 35) pts += 38 * 1.8;
+      else pts += 20 * 1.8;
+    }
+
+    if (f.evToEbitda != null && f.evToEbitda > 0 && f.evToEbitda < 100) {
+      count += 1.6;
+      if (f.evToEbitda < 10) pts += 90 * 1.6;
+      else if (f.evToEbitda < 15) pts += 74 * 1.6;
+      else if (f.evToEbitda < 21) pts += 56 * 1.6;
+      else pts += 30 * 1.6;
+    }
+
+    if (f.dividendYieldPct != null && f.dividendYieldPct > 0) {
+      count += 1.4;
+      if (f.dividendYieldPct >= 2.5 && f.dividendYieldPct <= 6.5) pts += 88 * 1.4;
+      else if (f.dividendYieldPct >= 1.5 && f.dividendYieldPct < 2.5) pts += 70 * 1.4;
+      else if (f.dividendYieldPct > 7.5) pts += 42 * 1.4;
+      else pts += 54 * 1.4;
+    }
+
+    if (count === 0) return { score: null, summary: 'Keine Bewertungsdaten', financialPbToJustified: null };
+    const score = Math.round(clamp(pts / count, 10, 96));
+    const summary =
+      score >= 75
+        ? 'Attraktive Substanz- & Cashflow-Bewertung'
+        : score >= 55
+        ? 'Fair bewerteter Defensiv-/Dividendentitel'
+        : 'Für einen reifen Substanzwert ambitioniert bewertet';
+    return { score, summary, financialPbToJustified: null };
+  }
+
+  // --- QUALITY_COMPOUNDER (Default): GARP (PEG + FCF Yield + Growth-Adjusted P/E + EV/EBITDA + P/S-to-Growth) ---
+  if (f.pegRatio != null && f.pegRatio > 0 && f.pegRatio < 10) {
+    count += 2.0;
+    if (f.pegRatio < 0.85) pts += 95 * 2.0;
+    else if (f.pegRatio < 1.25) pts += 82 * 2.0;
+    else if (f.pegRatio < 1.85) pts += 65 * 2.0;
+    else if (f.pegRatio < 2.6) pts += 45 * 2.0;
+    else pts += 25 * 2.0;
+  }
+
   if (f.peTtm != null && f.peTtm > 0) {
-    count += 1.5;
+    count += 1.4;
     const revG = f.revenueGrowthYoYPct ?? 0;
     const adjPe = revG > 20 ? f.peTtm * 0.72 : revG > 10 ? f.peTtm * 0.85 : f.peTtm;
-    if (adjPe < 14) pts += 92 * 1.5;
-    else if (adjPe < 20) pts += 78 * 1.5;
-    else if (adjPe < 28) pts += 62 * 1.5;
-    else if (adjPe < 40) pts += 42 * 1.5;
-    else pts += 20 * 1.5;
+    if (adjPe < 14) pts += 92 * 1.4;
+    else if (adjPe < 20) pts += 78 * 1.4;
+    else if (adjPe < 28) pts += 62 * 1.4;
+    else if (adjPe < 40) pts += 42 * 1.4;
+    else pts += 22 * 1.4;
   } else if (f.netMarginPct != null && f.netMarginPct < 0) {
-    // Unprofitable company penalty on P/E dimension
-    count += 1;
+    count += 1.0;
     pts += 32;
   }
 
-  // 3) Free Cash Flow Yield (institutional reality check!)
   if (f.fcfYieldPct != null) {
     count += 1.8;
     if (f.fcfYieldPct >= 6) pts += 95 * 1.8;
@@ -681,7 +965,6 @@ function scoreValuation(f: SecurityFundamentals): { score: number | null; summar
     else pts += 18 * 1.8;
   }
 
-  // 4) EV/EBITDA
   if (f.evToEbitda != null && f.evToEbitda > 0 && f.evToEbitda < 150) {
     count += 1.2;
     if (f.evToEbitda < 10) pts += 90 * 1.2;
@@ -691,35 +974,37 @@ function scoreValuation(f: SecurityFundamentals): { score: number | null; summar
     else pts += 18 * 1.2;
   }
 
-  // 5) P/S relative to revenue growth (crucial for SaaS / Cloud stocks like SNOW, MDB, TWLO!)
   if (f.psRatio != null && f.psRatio > 0) {
-    count += 1;
+    count += 0.8;
     const g = Math.max(5, f.revenueGrowthYoYPct ?? 5);
-    const psToGrowth = f.psRatio / g; // < 0.25 cheap, 0.25-0.45 fair, > 0.6 expensive
-    if (psToGrowth < 0.2) pts += 88;
-    else if (psToGrowth < 0.35) pts += 72;
-    else if (psToGrowth < 0.55) pts += 52;
-    else if (psToGrowth < 0.8) pts += 34;
-    else pts += 18;
+    const psToGrowth = f.psRatio / g;
+    if (psToGrowth < 0.2) pts += 88 * 0.8;
+    else if (psToGrowth < 0.35) pts += 72 * 0.8;
+    else if (psToGrowth < 0.55) pts += 52 * 0.8;
+    else if (psToGrowth < 0.8) pts += 34 * 0.8;
+    else pts += 18 * 0.8;
   }
 
-  if (count === 0) return { score: null, summary: 'Keine Bewertungsdaten' };
+  if (count === 0) return { score: null, summary: 'Keine Bewertungsdaten', financialPbToJustified: null };
   const score = Math.round(clamp(pts / count, 8, 98));
   const summary =
     score >= 75
       ? 'Attraktiv bewertet (starke Cashflow-/GARP-Relation)'
       : score >= 55
-      ? 'Fair bewertet im Verhältnis zum Wachstum'
+      ? 'Fair bewertet im Verhältnis zu Qualität & Wachstum'
       : 'Ambitioniert bewertet — Sicherheitsmarge gering';
-  return { score, summary };
+  return { score, summary, financialPbToJustified: null };
 }
 
-function scoreQuality(f: SecurityFundamentals): {
+function scoreQuality(
+  f: SecurityFundamentals,
+  archetype: StockArchetypeProfile
+): {
   score: number | null;
   ruleOf40: number | null;
   summary: string;
 } {
-  if (f.isEtf) {
+  if (f.isEtf || archetype.id === 'ETF') {
     const aum = f.marketCap ?? 0;
     const s = aum >= 5e9 ? 88 : aum >= 1e9 ? 78 : aum >= 250e6 ? 68 : 55;
     return {
@@ -729,22 +1014,196 @@ function scoreQuality(f: SecurityFundamentals): {
     };
   }
 
+  // Rule of 40 is strictly restricted to HIGH_GROWTH_TECH (never applied to banks, insurers, utilities, cyclicals)
   const ruleOf40 =
-    f.revenueGrowthYoYPct != null && f.fcfMarginPct != null
+    archetype.id === 'HIGH_GROWTH_TECH' &&
+    f.revenueGrowthYoYPct != null &&
+    f.fcfMarginPct != null
       ? Number((f.revenueGrowthYoYPct + f.fcfMarginPct).toFixed(1))
       : null;
 
   let pts = 0;
   let count = 0;
 
-  // 1) ROIC (Buffett / Terry Smith moat indicator)
+  // --- FINANCIAL (Banks / Insurers): ROE + Net Margin ONLY (D/E, Current Ratio, ROIC, Gross Margin are N/A!) ---
+  if (archetype.id === 'FINANCIAL') {
+    if (f.roePct != null) {
+      count += 2.5;
+      if (f.roePct >= 16) pts += 94 * 2.5;
+      else if (f.roePct >= 12) pts += 80 * 2.5;
+      else if (f.roePct >= 8) pts += 62 * 2.5;
+      else if (f.roePct >= 4) pts += 40 * 2.5;
+      else pts += 18 * 2.5;
+    }
+    if (f.netMarginPct != null) {
+      count += 1.5;
+      if (f.netMarginPct >= 20) pts += 90 * 1.5;
+      else if (f.netMarginPct >= 12) pts += 76 * 1.5;
+      else if (f.netMarginPct >= 6) pts += 58 * 1.5;
+      else if (f.netMarginPct >= 0) pts += 38 * 1.5;
+      else pts += 15 * 1.5;
+    }
+    if (count === 0) return { score: null, ruleOf40: null, summary: 'Keine Finanz-Qualitätsdaten (ROE)' };
+    const score = Math.round(clamp(pts / count, 12, 96));
+    const summary =
+      score >= 78
+        ? 'Hohe Eigenkapitalrendite (ROE) & starke Ertragsqualität'
+        : score >= 58
+        ? 'Solide Profitabilität im Bank-/Versicherungssektor'
+        : 'Unterdurchschnittliche Eigenkapitalrendite (ROE)';
+    return { score, ruleOf40: null, summary };
+  }
+
+  // --- HIGH_GROWTH_TECH: Rule of 40 + Gross Margin + FCF Margin + Balance Sheet Runway ---
+  if (archetype.id === 'HIGH_GROWTH_TECH') {
+    if (ruleOf40 != null) {
+      count += 2.2;
+      if (ruleOf40 >= 60) pts += 96 * 2.2;
+      else if (ruleOf40 >= 40) pts += 82 * 2.2;
+      else if (ruleOf40 >= 25) pts += 58 * 2.2;
+      else pts += 30 * 2.2;
+    }
+    if (f.grossMarginPct != null) {
+      count += 2.0;
+      if (f.grossMarginPct >= 72) pts += 94 * 2.0;
+      else if (f.grossMarginPct >= 60) pts += 78 * 2.0;
+      else if (f.grossMarginPct >= 45) pts += 56 * 2.0;
+      else pts += 30 * 2.0;
+    }
+    if (f.fcfMarginPct != null) {
+      count += 1.6;
+      if (f.fcfMarginPct >= 25) pts += 94 * 1.6;
+      else if (f.fcfMarginPct >= 12) pts += 78 * 1.6;
+      else if (f.fcfMarginPct >= 0) pts += 58 * 1.6;
+      else if (f.fcfMarginPct >= -10) pts += 40 * 1.6;
+      else pts += 20 * 1.6;
+    }
+    if (f.debtToEquity != null) {
+      count += 1.0;
+      if (f.debtToEquity < 0) pts += 28 * 1.0;
+      else if (f.debtToEquity < 0.4) pts += 90 * 1.0;
+      else if (f.debtToEquity < 1.0) pts += 72 * 1.0;
+      else pts += 40 * 1.0;
+    }
+    if (f.currentRatio != null) {
+      count += 0.8;
+      if (f.currentRatio >= 2.0) pts += 92 * 0.8;
+      else if (f.currentRatio >= 1.3) pts += 74 * 0.8;
+      else if (f.currentRatio >= 1.0) pts += 52 * 0.8;
+      else pts += 28 * 0.8;
+    }
+    if (count === 0) return { score: null, ruleOf40, summary: 'Keine Qualitätsdaten' };
+    const score = Math.round(clamp(pts / count, 12, 98));
+    const summary =
+      score >= 78
+        ? 'Starkes SaaS-/Tech-Profil (hohe Bruttomarge & Rule of 40)'
+        : score >= 58
+        ? 'Solide Unit-Economics & Cash-Runway'
+        : 'Schwache Margen- oder Rule-of-40-Balance';
+    return { score, ruleOf40, summary };
+  }
+
+  // --- CYCLICAL: Balance Sheet Resilience first, then ROIC & Operating Margin ---
+  if (archetype.id === 'CYCLICAL') {
+    if (f.debtToEquity != null) {
+      count += 2.0;
+      if (f.debtToEquity < 0) pts += 20 * 2.0;
+      else if (f.debtToEquity < 0.35) pts += 94 * 2.0;
+      else if (f.debtToEquity < 0.8) pts += 76 * 2.0;
+      else if (f.debtToEquity < 1.4) pts += 52 * 2.0;
+      else pts += 24 * 2.0;
+    }
+    if (f.currentRatio != null) {
+      count += 1.4;
+      if (f.currentRatio >= 1.8) pts += 90 * 1.4;
+      else if (f.currentRatio >= 1.2) pts += 72 * 1.4;
+      else if (f.currentRatio >= 0.9) pts += 48 * 1.4;
+      else pts += 24 * 1.4;
+    }
+    if (f.roicPct != null) {
+      count += 1.6;
+      if (f.roicPct >= 18) pts += 92 * 1.6;
+      else if (f.roicPct >= 10) pts += 76 * 1.6;
+      else if (f.roicPct >= 5) pts += 56 * 1.6;
+      else pts += 26 * 1.6;
+    }
+    if (f.operatingMarginPct != null) {
+      count += 1.4;
+      if (f.operatingMarginPct >= 16) pts += 90 * 1.4;
+      else if (f.operatingMarginPct >= 9) pts += 72 * 1.4;
+      else if (f.operatingMarginPct >= 3) pts += 50 * 1.4;
+      else pts += 22 * 1.4;
+    }
+    if (f.fcfMarginPct != null) {
+      count += 1.0;
+      if (f.fcfMarginPct >= 12) pts += 88 * 1.0;
+      else if (f.fcfMarginPct >= 5) pts += 70 * 1.0;
+      else if (f.fcfMarginPct >= 0) pts += 48 * 1.0;
+      else pts += 22 * 1.0;
+    }
+    if (count === 0) return { score: null, ruleOf40: null, summary: 'Keine Qualitätsdaten' };
+    const score = Math.round(clamp(pts / count, 10, 96));
+    const summary =
+      score >= 76
+        ? 'Wetterfeste Zykliker-Bilanz & solide Kapitalrendite'
+        : score >= 56
+        ? 'Ausreichende Bilanzpuffer & zyklische Profitabilität'
+        : 'Erhöhtes Bilanz- oder Margenrisiko im Abschwung';
+    return { score, ruleOf40: null, summary };
+  }
+
+  // --- REIT_UTILITY: Operating Margin + ROE/ROIC + Utility-calibrated Debt/Equity (no Current Ratio / Gross Margin) ---
+  if (archetype.id === 'REIT_UTILITY') {
+    if (f.operatingMarginPct != null) {
+      count += 2.0;
+      if (f.operatingMarginPct >= 24) pts += 92 * 2.0;
+      else if (f.operatingMarginPct >= 15) pts += 76 * 2.0;
+      else if (f.operatingMarginPct >= 8) pts += 56 * 2.0;
+      else pts += 24 * 2.0;
+    }
+    if (f.roePct != null) {
+      count += 1.4;
+      if (f.roePct >= 12) pts += 88 * 1.4;
+      else if (f.roePct >= 8) pts += 72 * 1.4;
+      else if (f.roePct >= 4) pts += 52 * 1.4;
+      else pts += 24 * 1.4;
+    }
+    if (f.roicPct != null) {
+      count += 1.2;
+      if (f.roicPct >= 9) pts += 88 * 1.2;
+      else if (f.roicPct >= 6) pts += 72 * 1.2;
+      else if (f.roicPct >= 3) pts += 54 * 1.2;
+      else pts += 26 * 1.2;
+    }
+    if (f.debtToEquity != null) {
+      count += 1.2;
+      // Regulated utilities & REITs carry structural asset-backed leverage
+      if (f.debtToEquity < 0) pts += 22 * 1.2;
+      else if (f.debtToEquity < 0.9) pts += 90 * 1.2;
+      else if (f.debtToEquity < 1.6) pts += 76 * 1.2;
+      else if (f.debtToEquity < 2.3) pts += 56 * 1.2;
+      else if (f.debtToEquity < 3.2) pts += 36 * 1.2;
+      else pts += 20 * 1.2;
+    }
+    if (count === 0) return { score: null, ruleOf40: null, summary: 'Keine Qualitätsdaten' };
+    const score = Math.round(clamp(pts / count, 12, 95));
+    const summary =
+      score >= 76
+        ? 'Stabile regulierte Margen & tragfähige Infrastruktur-Bilanz'
+        : score >= 56
+        ? 'Solide Versorger-/REIT-Ertragsstruktur'
+        : 'Schwache Ertragskraft oder sehr hohe Verschuldung';
+    return { score, ruleOf40: null, summary };
+  }
+
+  // --- QUALITY_COMPOUNDER & DEFENSIVE_INCOME: ROIC + Gross/Op/FCF Margins + Balance Sheet (no Rule of 40) ---
   if (f.roicPct != null) {
-    count += 2;
-    if (f.roicPct >= 25) pts += 96 * 2;
-    else if (f.roicPct >= 15) pts += 82 * 2;
-    else if (f.roicPct >= 8) pts += 62 * 2;
-    else if (f.roicPct >= 0) pts += 40 * 2;
-    else pts += 15 * 2;
+    count += 2.2;
+    if (f.roicPct >= 25) pts += 96 * 2.2;
+    else if (f.roicPct >= 15) pts += 82 * 2.2;
+    else if (f.roicPct >= 8) pts += 62 * 2.2;
+    else if (f.roicPct >= 0) pts += 40 * 2.2;
+    else pts += 15 * 2.2;
   } else if (f.roePct != null) {
     count += 1.5;
     if (f.roePct >= 25) pts += 90 * 1.5;
@@ -754,58 +1213,47 @@ function scoreQuality(f: SecurityFundamentals): {
     else pts += 15 * 1.5;
   }
 
-  // 2) Gross Margin (pricing power / moat)
   if (f.grossMarginPct != null) {
-    count += 1.2;
-    if (f.grossMarginPct >= 65) pts += 92 * 1.2;
-    else if (f.grossMarginPct >= 45) pts += 75 * 1.2;
-    else if (f.grossMarginPct >= 28) pts += 56 * 1.2;
-    else pts += 35 * 1.2;
+    count += 1.3;
+    if (f.grossMarginPct >= 65) pts += 92 * 1.3;
+    else if (f.grossMarginPct >= 45) pts += 76 * 1.3;
+    else if (f.grossMarginPct >= 28) pts += 58 * 1.3;
+    else pts += 35 * 1.3;
   }
 
-  // 3) FCF Margin or Operating Margin
   if (f.fcfMarginPct != null) {
-    count += 1.5;
-    if (f.fcfMarginPct >= 25) pts += 94 * 1.5;
-    else if (f.fcfMarginPct >= 15) pts += 78 * 1.5;
-    else if (f.fcfMarginPct >= 5) pts += 58 * 1.5;
-    else if (f.fcfMarginPct >= 0) pts += 40 * 1.5;
-    else pts += 15 * 1.5;
+    count += 1.6;
+    if (f.fcfMarginPct >= 25) pts += 94 * 1.6;
+    else if (f.fcfMarginPct >= 15) pts += 78 * 1.6;
+    else if (f.fcfMarginPct >= 6) pts += 58 * 1.6;
+    else if (f.fcfMarginPct >= 0) pts += 40 * 1.6;
+    else pts += 15 * 1.6;
   } else if (f.operatingMarginPct != null) {
-    count += 1.2;
-    if (f.operatingMarginPct >= 25) pts += 92 * 1.2;
-    else if (f.operatingMarginPct >= 12) pts += 72 * 1.2;
-    else if (f.operatingMarginPct >= 0) pts += 48 * 1.2;
-    else pts += 18 * 1.2;
+    count += 1.4;
+    if (f.operatingMarginPct >= 25) pts += 92 * 1.4;
+    else if (f.operatingMarginPct >= 12) pts += 72 * 1.4;
+    else if (f.operatingMarginPct >= 0) pts += 48 * 1.4;
+    else pts += 18 * 1.4;
   }
 
-  // 4) Balance sheet health (Debt/Equity + Current Ratio) — guard negative equity (< 0)!
   if (f.debtToEquity != null) {
-    count += 1.2;
-    if (f.debtToEquity < 0) pts += 25 * 1.2; // Negative shareholders' equity -> distressed / high leverage risk
-    else if (f.debtToEquity < 0.3) pts += 92 * 1.2;
-    else if (f.debtToEquity < 0.8) pts += 75 * 1.2;
-    else if (f.debtToEquity < 1.5) pts += 52 * 1.2;
-    else pts += 25 * 1.2;
+    const w = archetype.id === 'DEFENSIVE_INCOME' ? 1.4 : 1.0;
+    count += w;
+    if (f.debtToEquity < 0) pts += 25 * w;
+    else if (f.debtToEquity < 0.35) pts += 92 * w;
+    else if (f.debtToEquity < 0.9) pts += 75 * w;
+    else if (f.debtToEquity < 1.6) pts += 52 * w;
+    else pts += 26 * w;
   }
   if (f.currentRatio != null) {
     count += 0.8;
-    if (f.currentRatio >= 2.0) pts += 90 * 0.8;
+    if (f.currentRatio >= 1.8) pts += 90 * 0.8;
     else if (f.currentRatio >= 1.2) pts += 72 * 0.8;
-    else if (f.currentRatio >= 0.9) pts += 50 * 0.8;
+    else if (f.currentRatio >= 0.9) pts += 52 * 0.8;
     else pts += 28 * 0.8;
   }
 
-  // 5) Rule of 40 bonus/anchor for growth tech
-  if (ruleOf40 != null) {
-    count += 1;
-    if (ruleOf40 >= 60) pts += 96;
-    else if (ruleOf40 >= 40) pts += 80;
-    else if (ruleOf40 >= 25) pts += 58;
-    else pts += 30;
-  }
-
-  if (count === 0) return { score: null, ruleOf40, summary: 'Keine Qualitätsdaten' };
+  if (count === 0) return { score: null, ruleOf40: null, summary: 'Keine Qualitätsdaten' };
   const score = Math.round(clamp(pts / count, 10, 98));
   const summary =
     score >= 78
@@ -813,47 +1261,92 @@ function scoreQuality(f: SecurityFundamentals): {
       : score >= 58
       ? 'Solide Profitabilität & gesunde Kapitalstruktur'
       : 'Qualitäts- oder Bilanzrisiken (niedrige Margen / hohe Verschuldung)';
-  return { score, ruleOf40, summary };
+  return { score, ruleOf40: null, summary };
 }
 
-function scoreGrowth(f: SecurityFundamentals): { score: number | null; summary: string } {
-  if (f.isEtf) return { score: null, summary: 'ETF (Indexwachstum)' };
+function scoreGrowth(
+  f: SecurityFundamentals,
+  archetype: StockArchetypeProfile
+): { score: number | null; summary: string } {
+  if (f.isEtf || archetype.id === 'ETF') return { score: null, summary: 'ETF (Indexwachstum)' };
   let pts = 0;
   let count = 0;
 
+  const isMatureArchetype =
+    archetype.id === 'FINANCIAL' ||
+    archetype.id === 'REIT_UTILITY' ||
+    archetype.id === 'DEFENSIVE_INCOME';
+
   if (f.revenueGrowthYoYPct != null) {
-    count += 1.6;
-    if (f.revenueGrowthYoYPct >= 30) pts += 95 * 1.6;
-    else if (f.revenueGrowthYoYPct >= 18) pts += 82 * 1.6;
-    else if (f.revenueGrowthYoYPct >= 8) pts += 66 * 1.6;
-    else if (f.revenueGrowthYoYPct >= 2) pts += 48 * 1.6;
-    else pts += 20 * 1.6;
+    const w = archetype.id === 'HIGH_GROWTH_TECH' ? 2.2 : 1.6;
+    count += w;
+    if (isMatureArchetype) {
+      // Steady 4–10% growth is strong for banks, insurers, utilities & staples
+      if (f.revenueGrowthYoYPct >= 11) pts += 92 * w;
+      else if (f.revenueGrowthYoYPct >= 5) pts += 78 * w;
+      else if (f.revenueGrowthYoYPct >= 1) pts += 62 * w;
+      else if (f.revenueGrowthYoYPct >= -3) pts += 44 * w;
+      else pts += 22 * w;
+    } else if (archetype.id === 'HIGH_GROWTH_TECH') {
+      if (f.revenueGrowthYoYPct >= 32) pts += 96 * w;
+      else if (f.revenueGrowthYoYPct >= 20) pts += 82 * w;
+      else if (f.revenueGrowthYoYPct >= 12) pts += 64 * w;
+      else if (f.revenueGrowthYoYPct >= 5) pts += 44 * w;
+      else pts += 20 * w;
+    } else {
+      if (f.revenueGrowthYoYPct >= 28) pts += 95 * w;
+      else if (f.revenueGrowthYoYPct >= 15) pts += 82 * w;
+      else if (f.revenueGrowthYoYPct >= 7) pts += 66 * w;
+      else if (f.revenueGrowthYoYPct >= 2) pts += 48 * w;
+      else pts += 20 * w;
+    }
   }
 
   if (f.epsGrowthYoYPct != null) {
-    count += 1.4;
-    if (f.epsGrowthYoYPct >= 35) pts += 95 * 1.4;
-    else if (f.epsGrowthYoYPct >= 15) pts += 80 * 1.4;
-    else if (f.epsGrowthYoYPct >= 5) pts += 62 * 1.4;
-    else if (f.epsGrowthYoYPct >= -5) pts += 42 * 1.4;
-    else pts += 18 * 1.4;
+    const w = archetype.id === 'HIGH_GROWTH_TECH' ? 0.8 : archetype.id === 'CYCLICAL' ? 0.9 : 1.4;
+    count += w;
+    if (archetype.id === 'CYCLICAL') {
+      // Dampen extreme cyclical EPS surges (> 65%) to avoid rewarding peak-cycle spikes
+      if (f.epsGrowthYoYPct > 65) pts += 58 * w;
+      else if (f.epsGrowthYoYPct >= 15) pts += 78 * w;
+      else if (f.epsGrowthYoYPct >= 0) pts += 60 * w;
+      else if (f.epsGrowthYoYPct >= -15) pts += 40 * w;
+      else pts += 22 * w;
+    } else if (isMatureArchetype) {
+      if (f.epsGrowthYoYPct >= 15) pts += 92 * w;
+      else if (f.epsGrowthYoYPct >= 7) pts += 78 * w;
+      else if (f.epsGrowthYoYPct >= 0) pts += 60 * w;
+      else if (f.epsGrowthYoYPct >= -10) pts += 40 * w;
+      else pts += 20 * w;
+    } else {
+      if (f.epsGrowthYoYPct >= 35) pts += 95 * w;
+      else if (f.epsGrowthYoYPct >= 15) pts += 80 * w;
+      else if (f.epsGrowthYoYPct >= 5) pts += 62 * w;
+      else if (f.epsGrowthYoYPct >= -5) pts += 42 * w;
+      else pts += 18 * w;
+    }
   }
 
-  // Operating leverage bonus: EPS growing faster than revenue
+  // Operating leverage bonus (not applied to cyclical peak spikes)
   if (
+    archetype.id !== 'CYCLICAL' &&
     f.revenueGrowthYoYPct != null &&
     f.epsGrowthYoYPct != null &&
-    f.revenueGrowthYoYPct > 5 &&
+    f.revenueGrowthYoYPct > 4 &&
     f.epsGrowthYoYPct > f.revenueGrowthYoYPct
   ) {
-    pts += 12;
+    pts += 10;
   }
 
   if (count === 0) return { score: null, summary: 'Keine Wachstumsdaten' };
   const score = Math.round(clamp(pts / count, 10, 98));
   const summary =
-    score >= 78
-      ? 'Starkes strukturelles Umsatz- & Gewinnwachstum'
+    archetype.id === 'CYCLICAL' && f.epsGrowthYoYPct != null && f.epsGrowthYoYPct > 65
+      ? 'Starker TTM-Gewinnsprung — Zyklus-Spitzen-Effekt prüfen'
+      : score >= 78
+      ? isMatureArchetype
+        ? 'Starkes, stetiges Ertragswachstum für diesen Sektor'
+        : 'Starkes strukturelles Umsatz- & Gewinnwachstum'
       : score >= 55
       ? 'Moderates, nachhaltiges Wachstum'
       : 'Stagnierendes oder rückläufiges Wachstum';
@@ -1075,40 +1568,78 @@ export function evaluateWatchlist(
       tranchesNote,
     };
 
-    // 6 Pillars
+    // Resolve Valuation Archetype (Financial, High-Growth Tech, Quality Compounder, Cyclical, Utility/REIT, Defensive, ETF, Crypto)
+    const archetype = classifyStockArchetype(fund, sec.name, isEtf);
+    const pw = archetype.pillarWeights;
+
+    // 6 Pillars (archetype-aware scoring & pillar weights)
     const pTech = scoreTechnicals(technicals);
-    const pVal = fund ? scoreValuation(fund) : { score: null, summary: 'Fundamentaldaten noch nicht geladen' };
-    const pQual = fund
-      ? scoreQuality(fund)
-      : { score: null, ruleOf40: null, summary: 'Fundamentaldaten noch nicht geladen' };
-    const pGrowth = fund ? scoreGrowth(fund) : { score: null, summary: 'Fundamentaldaten noch nicht geladen' };
-    const pAnalyst = fund
-      ? scoreAnalyst(fund, daysToEarnings)
-      : { score: null, summary: 'Analystendaten noch nicht geladen' };
+    const pVal =
+      fund && archetype.id !== 'CRYPTO'
+        ? scoreValuation(fund, archetype)
+        : {
+            score: null,
+            summary:
+              archetype.id === 'CRYPTO'
+                ? 'Keine Fundamentalbewertung (Krypto)'
+                : 'Fundamentaldaten noch nicht geladen',
+            financialPbToJustified: null,
+          };
+    const pQual =
+      fund && archetype.id !== 'CRYPTO'
+        ? scoreQuality(fund, archetype)
+        : {
+            score: null,
+            ruleOf40: null,
+            summary:
+              archetype.id === 'CRYPTO'
+                ? 'Keine Bilanzdaten (Krypto)'
+                : 'Fundamentaldaten noch nicht geladen',
+          };
+    const pGrowth =
+      fund && archetype.id !== 'CRYPTO'
+        ? scoreGrowth(fund, archetype)
+        : {
+            score: null,
+            summary:
+              archetype.id === 'CRYPTO'
+                ? 'Kein Umsatzwachstum (Krypto)'
+                : 'Fundamentaldaten noch nicht geladen',
+          };
+    const pAnalyst =
+      fund && archetype.id !== 'CRYPTO'
+        ? scoreAnalyst(fund, daysToEarnings)
+        : {
+            score: null,
+            summary:
+              archetype.id === 'CRYPTO'
+                ? 'Kein Aktien-Analystenkonsens'
+                : 'Analystendaten noch nicht geladen',
+          };
     const pRisk = scoreRiskAndFit(technicals, portfolioFit, fund?.beta ?? null);
 
     const pillars: PillarScore[] = [
-      { id: 'valuation', label: 'Bewertung', score: pVal.score, weight: 0.25, summary: pVal.summary },
-      { id: 'quality', label: 'Qualität & Moat', score: pQual.score, weight: 0.20, summary: pQual.summary },
-      { id: 'technical', label: 'Technik & Timing', score: pTech.score, weight: 0.20, summary: pTech.summary },
-      { id: 'growth', label: 'Wachstum', score: pGrowth.score, weight: 0.15, summary: pGrowth.summary },
-      { id: 'analyst', label: 'Analysten', score: pAnalyst.score, weight: 0.10, summary: pAnalyst.summary },
-      { id: 'riskFit', label: 'Risiko & Depot-Fit', score: pRisk.score, weight: 0.10, summary: pRisk.summary },
+      { id: 'valuation', label: 'Bewertung', score: pVal.score, weight: pw.valuation, summary: pVal.summary },
+      { id: 'quality', label: 'Qualität & Moat', score: pQual.score, weight: pw.quality, summary: pQual.summary },
+      { id: 'technical', label: 'Technik & Timing', score: pTech.score, weight: pw.technical, summary: pTech.summary },
+      { id: 'growth', label: 'Wachstum', score: pGrowth.score, weight: pw.growth, summary: pGrowth.summary },
+      { id: 'analyst', label: 'Analysten', score: pAnalyst.score, weight: pw.analyst, summary: pAnalyst.summary },
+      { id: 'riskFit', label: 'Risiko & Depot-Fit', score: pRisk.score, weight: pw.riskFit, summary: pRisk.summary },
     ];
 
     // Weighted composite score across all available pillars.
-    // Guard: if fundamentals are missing for a single stock (70% of model weight absent!),
+    // Guard: if fundamentals are missing for a single stock (non-ETF, non-Crypto),
     // shrink gently toward neutral (50) and cap verdict at HOLD so a purely technical spike
     // never triggers a false "Starker Kauf" claiming strong valuation/quality!
     let weightedSum = 0;
     let weightSum = 0;
     for (const p of pillars) {
-      if (p.score != null) {
+      if (p.score != null && p.weight > 0) {
         weightedSum += p.score * p.weight;
         weightSum += p.weight;
       }
     }
-    const missingFundamentalsOnStock = !fund && !isEtf;
+    const missingFundamentalsOnStock = !fund && !isEtf && archetype.id !== 'CRYPTO';
     let compositeScore = weightSum > 0 ? Math.round(weightedSum / weightSum) : 50;
     if (missingFundamentalsOnStock && weightSum < 0.5) {
       const neutralPriorWeight = (1 - weightSum) * 0.5;
@@ -1122,41 +1653,75 @@ export function evaluateWatchlist(
       label = 'Nur Technik';
     }
 
-    // Build data-backed Bull Case, Bear Case & Actionable Entry Strategy
+    // Build archetype-consistent Bull Case & Bear Case (never citing N/A metrics!)
     const bullPoints: string[] = [];
     const bearPoints: string[] = [];
+    const archId = archetype.id;
 
-    if (fund) {
-      if (fund.roicPct != null && fund.roicPct >= 18) {
-        bullPoints.push(
-          `Starker Burggraben (Moat): ROIC von ${fund.roicPct.toFixed(1)} % zeigt außergewöhnliche Kapitaleffizienz.`
-        );
-      } else if (fund.roePct != null && fund.roePct >= 22) {
-        bullPoints.push(`Hohe Eigenkapitalrendite (ROE ${fund.roePct.toFixed(1)} %).`);
+    if (fund && archId !== 'ETF' && archId !== 'CRYPTO') {
+      // --- Archetype-specific Quality / Moat Bull Points ---
+      if (archId === 'FINANCIAL') {
+        if (fund.roePct != null && fund.roePct >= 13) {
+          bullPoints.push(
+            `Starke Eigenkapitalrendite (ROE ${fund.roePct.toFixed(1)} %) — überdurchschnittliche Profitabilität im Finanzsektor.`
+          );
+        }
+        if (pVal.financialPbToJustified && pVal.financialPbToJustified.pbToJustified <= 0.95 && fund.pbRatio != null) {
+          bullPoints.push(
+            `Attraktives KBV (${fund.pbRatio.toFixed(2)}x) relativ zum ROE (faires KBV ~${pVal.financialPbToJustified.justifiedPb.toFixed(1)}x).`
+          );
+        }
+        if (fund.dividendYieldPct != null && fund.dividendYieldPct >= 3.0 && fund.dividendYieldPct <= 7.5) {
+          bullPoints.push(
+            `Solide Ausschüttung (${fund.dividendYieldPct.toFixed(1)} % Dividendenrendite).`
+          );
+        }
+      } else {
+        if (isMetricApplicable(archId, 'roicPct') && fund.roicPct != null && fund.roicPct >= 18) {
+          bullPoints.push(
+            `Starker Burggraben (Moat): ROIC von ${fund.roicPct.toFixed(1)} % zeigt außergewöhnliche Kapitaleffizienz.`
+          );
+        } else if (isMetricApplicable(archId, 'roePct') && fund.roePct != null && fund.roePct >= 22) {
+          bullPoints.push(`Hohe Eigenkapitalrendite (ROE ${fund.roePct.toFixed(1)} %).`);
+        }
+
+        if (isMetricApplicable(archId, 'pegRatio') && fund.pegRatio != null && fund.pegRatio > 0 && fund.pegRatio < 1.2) {
+          bullPoints.push(
+            `Attraktives GARP-Profil: PEG-Ratio ${fund.pegRatio.toFixed(2)} (KGV ${
+              fund.peTtm != null ? fund.peTtm.toFixed(1) : '–'
+            }x im Verhältnis zum Gewinnwachstum günstig).`
+          );
+        } else if (isMetricApplicable(archId, 'fcfYieldPct') && fund.fcfYieldPct != null && fund.fcfYieldPct >= 4.5) {
+          bullPoints.push(
+            `Hohe Free-Cashflow-Rendite von ${fund.fcfYieldPct.toFixed(1)} % (starke Innenfinanzierungskraft).`
+          );
+        } else if (
+          (archId === 'REIT_UTILITY' || archId === 'DEFENSIVE_INCOME') &&
+          fund.dividendYieldPct != null &&
+          fund.dividendYieldPct >= 3.2 &&
+          fund.dividendYieldPct <= 7.5
+        ) {
+          bullPoints.push(
+            `Attraktive Ausschüttungsrendite (${fund.dividendYieldPct.toFixed(1)} % Dividende).`
+          );
+        }
       }
 
-      if (fund.pegRatio != null && fund.pegRatio > 0 && fund.pegRatio < 1.2) {
-        bullPoints.push(
-          `Attraktives GARP-Profil: PEG-Ratio ${fund.pegRatio.toFixed(2)} (KGV ${
-            fund.peTtm != null ? fund.peTtm.toFixed(1) : '–'
-          }x im Verhältnis zum Gewinnwachstum günstig).`
-        );
-      } else if (fund.fcfYieldPct != null && fund.fcfYieldPct >= 4.5) {
-        bullPoints.push(
-          `Hohe Free-Cashflow-Rendite von ${fund.fcfYieldPct.toFixed(1)} % (starke Innenfinanzierungskraft).`
-        );
-      }
-
-      if (pQual.ruleOf40 != null && pQual.ruleOf40 >= 40) {
+      // Rule of 40 ONLY for HIGH_GROWTH_TECH
+      if (archId === 'HIGH_GROWTH_TECH' && pQual.ruleOf40 != null && pQual.ruleOf40 >= 40) {
         bullPoints.push(
           `Rule of 40 erfüllt (${pQual.ruleOf40.toFixed(0)} Pkt.: Umsatzwachstum ${fund.revenueGrowthYoYPct?.toFixed(
             1
           )} % + FCF-Marge ${fund.fcfMarginPct?.toFixed(1)} %).`
         );
-      } else if (fund.revenueGrowthYoYPct != null && fund.revenueGrowthYoYPct >= 15) {
+      } else if (
+        isMetricApplicable(archId, 'revenueGrowthYoYPct') &&
+        fund.revenueGrowthYoYPct != null &&
+        fund.revenueGrowthYoYPct >= (archId === 'FINANCIAL' || archId === 'REIT_UTILITY' || archId === 'DEFENSIVE_INCOME' ? 8 : 15)
+      ) {
         bullPoints.push(
           `Dynamisches Umsatzwachstum (+${fund.revenueGrowthYoYPct.toFixed(1)} % YoY${
-            fund.epsGrowthYoYPct != null && fund.epsGrowthYoYPct > 15
+            archId !== 'CYCLICAL' && fund.epsGrowthYoYPct != null && fund.epsGrowthYoYPct > 15
               ? `, EPS +${fund.epsGrowthYoYPct.toFixed(1)} %`
               : ''
           }).`
@@ -1164,6 +1729,8 @@ export function evaluateWatchlist(
       }
 
       if (
+        isMetricApplicable(archId, 'debtToEquity') &&
+        isMetricApplicable(archId, 'currentRatio') &&
         fund.debtToEquity != null &&
         fund.debtToEquity >= 0 &&
         fund.debtToEquity < 0.35 &&
@@ -1184,31 +1751,95 @@ export function evaluateWatchlist(
         );
       }
 
-      // Bear points (Fundamentals)
-      if (fund.netMarginPct != null && fund.netMarginPct < 0) {
+      // --- Archetype-consistent Fundamental Bear Points ---
+      // Cyclical Peak-Earnings Trap warning
+      if (
+        archId === 'CYCLICAL' &&
+        fund.peTtm != null &&
+        fund.peTtm > 0 &&
+        fund.peTtm < 7 &&
+        ((fund.epsGrowthYoYPct != null && fund.epsGrowthYoYPct > 35) ||
+          (fund.revenueGrowthYoYPct != null && fund.revenueGrowthYoYPct > 25))
+      ) {
         bearPoints.push(
-          `Auf GAAP-Basis noch unprofitabel (Nettomarge ${fund.netMarginPct.toFixed(1)} %${
-            fund.operatingMarginPct != null ? `, op. Marge ${fund.operatingMarginPct.toFixed(1)} %` : ''
-          }) — stark zins- und wachstumssensitiv.`
+          `Zyklus-Hoch-Risiko: Sehr niedriges TTM-KGV (${fund.peTtm.toFixed(1)}x) bei sprunghaftem Gewinnwachstum — bei Zyklikern oft Warnsignal nahe dem Gewinn-Peak.`
         );
       }
-      if (fund.peTtm != null && fund.peTtm > 45 && (fund.pegRatio == null || fund.pegRatio > 1.8)) {
+
+      // Financial overpriced P/B vs ROE warning
+      if (
+        archId === 'FINANCIAL' &&
+        pVal.financialPbToJustified &&
+        pVal.financialPbToJustified.pbToJustified > 1.35 &&
+        fund.pbRatio != null
+      ) {
+        bearPoints.push(
+          `KBV-Aufschlag: KBV ${fund.pbRatio.toFixed(2)}x liegt deutlich über dem ROE-gerechtfertigten Niveau (~${pVal.financialPbToJustified.justifiedPb.toFixed(1)}x).`
+        );
+      }
+
+      // Unprofitable GAAP check: soften for HIGH_GROWTH_TECH if Rule of 40 >= 40 & positive FCF
+      if (fund.netMarginPct != null && fund.netMarginPct < 0) {
+        if (archId === 'HIGH_GROWTH_TECH' && (pQual.ruleOf40 ?? 0) >= 40 && (fund.fcfMarginPct ?? 0) >= 5) {
+          bearPoints.push(
+            `GAAP-Nettomarge noch negativ (${fund.netMarginPct.toFixed(1)} %, trotz positivem FCF) — Stock-Based Compensation & Zins-Sensitivität im Blick behalten.`
+          );
+        } else {
+          bearPoints.push(
+            `Auf GAAP-Basis noch unprofitabel (Nettomarge ${fund.netMarginPct.toFixed(1)} %${
+              isMetricApplicable(archId, 'operatingMarginPct') && fund.operatingMarginPct != null
+                ? `, op. Marge ${fund.operatingMarginPct.toFixed(1)} %`
+                : ''
+            }) — stark zins- und wachstumssensitiv.`
+          );
+        }
+      }
+
+      if (
+        archId !== 'HIGH_GROWTH_TECH' &&
+        isMetricApplicable(archId, 'peTtm') &&
+        fund.peTtm != null &&
+        fund.peTtm > (archId === 'FINANCIAL' ? 20 : 45) &&
+        (fund.pegRatio == null || fund.pegRatio > 1.8)
+      ) {
         bearPoints.push(`Hohes KGV (${fund.peTtm.toFixed(1)}x) — wenig Sicherheitsmarge bei Wachstumsdelle.`);
-      } else if (fund.psRatio != null && fund.psRatio > 12) {
+      } else if (
+        isMetricApplicable(archId, 'psRatio') &&
+        fund.psRatio != null &&
+        fund.psRatio > (archId === 'HIGH_GROWTH_TECH' ? 16 : 12)
+      ) {
         bearPoints.push(`Anspruchsvolles KUV (${fund.psRatio.toFixed(1)}x Umsatz) preist viel Zukunft ein.`);
       }
-      if (fund.debtToEquity != null && fund.debtToEquity < 0) {
-        bearPoints.push(
-          `Negatives Eigenkapital (Debt/Equity ${fund.debtToEquity.toFixed(2)}) — erhöhte bilanzielle Hebelwirkung genau prüfen.`
-        );
-      } else if (fund.debtToEquity != null && fund.debtToEquity > 1.2) {
-        bearPoints.push(`Erhöhte Verschuldung (Debt/Equity ${fund.debtToEquity.toFixed(2)}) schränkt Flexibilität ein.`);
+
+      // Debt/Equity bear point: NEVER emitted for FINANCIAL; higher threshold (2.4) for REIT_UTILITY!
+      if (isMetricApplicable(archId, 'debtToEquity') && fund.debtToEquity != null) {
+        const debtWarnThreshold = archId === 'REIT_UTILITY' ? 2.4 : 1.2;
+        if (fund.debtToEquity < 0) {
+          bearPoints.push(
+            `Negatives Eigenkapital (Debt/Equity ${fund.debtToEquity.toFixed(2)}) — erhöhte bilanzielle Hebelwirkung genau prüfen.`
+          );
+        } else if (fund.debtToEquity > debtWarnThreshold) {
+          bearPoints.push(
+            `Erhöhte Verschuldung (Debt/Equity ${fund.debtToEquity.toFixed(2)}) schränkt Flexibilität ein.`
+          );
+        }
       }
-      if (fund.revenueGrowthYoYPct != null && fund.revenueGrowthYoYPct < 3) {
+
+      // Revenue growth bear point: mature sectors only warn when actually shrinking (< -1%)
+      const revWarnThreshold =
+        archId === 'FINANCIAL' || archId === 'REIT_UTILITY' || archId === 'DEFENSIVE_INCOME'
+          ? -1
+          : archId === 'HIGH_GROWTH_TECH'
+          ? 10
+          : 3;
+      if (fund.revenueGrowthYoYPct != null && fund.revenueGrowthYoYPct < revWarnThreshold) {
         bearPoints.push(
-          `Schwaches/negatives Umsatzwachstum (${fund.revenueGrowthYoYPct.toFixed(1)} % YoY) — Turnaround-Risiko.`
+          archId === 'HIGH_GROWTH_TECH'
+            ? `Abkühlendes Umsatzwachstum (${fund.revenueGrowthYoYPct.toFixed(1)} % YoY) für einen High-Growth-Titel — Multiple-Kompressions-Risiko.`
+            : `Schwaches/negatives Umsatzwachstum (${fund.revenueGrowthYoYPct.toFixed(1)} % YoY) — Turnaround-Risiko.`
         );
       }
+
       if (daysToEarnings != null && daysToEarnings >= 0 && daysToEarnings <= 14) {
         bearPoints.push(
           `Event-Risiko: Nächste Quartalszahlen bereits in ${daysToEarnings} Tagen (${fund.nextEarningsDate}) — erhöhtes Kurslücken-Risiko!`
@@ -1311,23 +1942,26 @@ export function evaluateWatchlist(
       entryStrategy = `Aktuell kein Neukauf empfohlen. Erst bei fundamentaler Verbesserung (Margen/Wachstum) oder nachhaltiger Trendwende über SMA 50/200 neu bewerten.`;
     }
 
-    // Concise 1-sentence Executive CIO Verdict
+    // Concise 1-sentence Executive CIO Verdict (archetype-aware)
+    const archTag = archetype.id !== 'ETF' && archetype.id !== 'CRYPTO' ? ` · ${archetype.shortLabel}` : '';
     const executiveSummary = missingFundamentalsOnStock
-      ? `Nur Technik & Depot-Fit (${compositeScore}/100): Fundamentaldaten & Analystenkonsens fehlen — bitte „Fundamentaldaten aktualisieren“ klicken für eine vollständige Kaufbewertung.`
+      ? `Nur Technik & Depot-Fit (${compositeScore}/100${archTag}): Fundamentaldaten & Analystenkonsens fehlen — bitte „Fundamentaldaten aktualisieren“ klicken für eine vollständige Kaufbewertung.`
       : tier === 'STRONG_BUY'
-      ? `Top-Kandidat (${compositeScore}/100): Starke Kombination aus Qualität, Bewertung und Trend spricht für einen gestaffelten Aufbau.`
+      ? `Top-Kandidat (${compositeScore}/100${archTag}): Starke Kombination aus sektorrelevanten Fundamentaldaten, Bewertung und Trend spricht für einen gestaffelten Aufbau.`
       : tier === 'BUY'
-      ? `Kaufkandidat (${compositeScore}/100): Überzeugendes Chance-Risiko-Profil — ideal über 2–3 Tranchen aufbauen.`
+      ? `Kaufkandidat (${compositeScore}/100${archTag}): Überzeugendes Chance-Risiko-Profil im ${archetype.label}-Raster — ideal über 2–3 Tranchen aufbauen.`
       : tier === 'HOLD'
-      ? `Neutral / Beobachten (${compositeScore}/100): Stärken und Risiken halten sich die Waage — auf klaren Trigger warten.`
+      ? `Neutral / Beobachten (${compositeScore}/100${archTag}): Stärken und Risiken halten sich im ${archetype.label}-Raster die Waage — auf klaren Trigger warten.`
       : tier === 'CAUTION'
-      ? `Zurückhaltung (${compositeScore}/100): Aktuell unattraktives Chance-Risiko-Verhältnis (Bewertung, Qualität oder Trend belasten).`
-      : `Meiden (${compositeScore}/100): Deutliche fundamentale oder technische Warnsignale — Kapital besser in stärkere Alternativen allokieren.`;
+      ? `Zurückhaltung (${compositeScore}/100${archTag}): Aktuell unattraktives Chance-Risiko-Verhältnis im ${archetype.label}-Raster.`
+      : `Meiden (${compositeScore}/100${archTag}): Deutliche fundamentale oder technische Warnsignale — Kapital besser in stärkere Alternativen allokieren.`;
 
     evaluations.push({
       security: sec,
       fundamentalsKey: fKey,
       fundamentals: fund,
+      archetype,
+      financialPbToJustified: pVal.financialPbToJustified,
       isEtf,
       technicals,
       portfolioFit,

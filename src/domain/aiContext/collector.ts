@@ -368,6 +368,8 @@ export interface AiResearchItem {
   symbol: string;
   isin: string | null;
   isEtf: boolean;
+  archetypeId: string;
+  archetypeLabel: string;
   compositeScore: number;
   recommendation: string;
   recommendationLabel: string;
@@ -878,6 +880,8 @@ export function collectPortfolioAiContext(
       symbol: f?.symbol || ev.security.tickerSymbol || ev.security.isin || ev.security.name,
       isin: ev.security.isin ?? null,
       isEtf: ev.isEtf,
+      archetypeId: ev.archetype.id,
+      archetypeLabel: ev.archetype.shortLabel,
       compositeScore: ev.compositeScore,
       recommendation: ev.recommendation,
       recommendationLabel: ev.recommendationLabel,

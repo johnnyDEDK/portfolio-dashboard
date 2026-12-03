@@ -1,8 +1,19 @@
+import {
+  computeFinancialPbToJustifiedRatio,
+  isMetricApplicable,
+  type StockArchetypeId,
+} from './stockArchetype';
+
 /**
  * Continuous Red → Yellow → Green color gradient engine for financial metrics.
  *
  * Maps a normalized quality score in [0, 1] (0 = bad/red, 0.5 = medium/yellow, 1 = good/green)
  * to dark-mode-calibrated HSL colors with high legibility on slate-900 / slate-950 surfaces.
+ *
+ * When a `StockArchetypeId` is provided:
+ * - Structurally non-applicable metrics (`N/A`) return `null` (rendered neutrally, never red/green).
+ * - Thresholds adapt to the business model (e.g., Justified P/B vs. ROE for Financials,
+ *   cycle-peak dampener on ultra-low P/E for Cyclicals, structural leverage tolerance for Utilities/REITs).
  */
 
 export function clamp01(v: number): number {
@@ -120,79 +131,200 @@ export function scoreToGradientBg(score: number | null | undefined, alpha = 0.14
 // Financial Metric Scoring Curves (0 = bad/red, 0.5 = medium/yellow, 1 = good/green)
 // ============================================================================
 
-export function scorePe(pe: number | null | undefined, isEtf = false): number | null {
+export function scorePe(
+  pe: number | null | undefined,
+  isEtf = false,
+  archetype?: StockArchetypeId
+): number | null {
   if (pe == null || !Number.isFinite(pe)) return null;
+  if (archetype && !isMetricApplicable(archetype, 'peTtm')) return null;
+  if (archetype === 'HIGH_GROWTH_TECH') {
+    // Pre-profit / heavily reinvesting growth tech shouldn't scream red on TTM P/E
+    if (pe <= 0) return null;
+    return lowerIsBetter(pe, 28, 55, 110);
+  }
   if (pe <= 0) return 0.05; // Loss-making
-  return isEtf ? lowerIsBetter(pe, 14, 22, 36) : lowerIsBetter(pe, 15, 28, 60);
+  if (isEtf || archetype === 'ETF') return lowerIsBetter(pe, 14, 22, 36);
+  if (archetype === 'FINANCIAL') return lowerIsBetter(pe, 9, 14, 22);
+  if (archetype === 'CYCLICAL') {
+    // Classic cyclical P/E trap: ultra-low TTM P/E (< 7x) often marks peak-cycle earnings!
+    if (pe < 7) return 0.5;
+    return lowerIsBetter(pe, 9, 16, 30);
+  }
+  if (archetype === 'REIT_UTILITY' || archetype === 'DEFENSIVE_INCOME') {
+    return lowerIsBetter(pe, 13, 20, 32);
+  }
+  return lowerIsBetter(pe, 15, 28, 60);
 }
 
-export function scorePeg(peg: number | null | undefined): number | null {
+export function scorePeg(
+  peg: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
   if (peg == null || !Number.isFinite(peg)) return null;
+  if (archetype && !isMetricApplicable(archetype, 'pegRatio')) return null;
   if (peg <= 0) return 0.05;
   return lowerIsBetter(peg, 0.9, 1.7, 3.2);
 }
 
-export function scoreEvEbitda(v: number | null | undefined): number | null {
+export function scoreEvEbitda(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
   if (v == null || !Number.isFinite(v)) return null;
+  if (archetype && !isMetricApplicable(archetype, 'evToEbitda')) return null;
   if (v <= 0) return 0.05;
+  if (archetype === 'CYCLICAL') return lowerIsBetter(v, 5.5, 10, 18);
+  if (archetype === 'REIT_UTILITY') return lowerIsBetter(v, 9, 14, 22);
   return lowerIsBetter(v, 10, 18, 35);
 }
 
-export function scorePs(v: number | null | undefined): number | null {
+export function scorePs(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId,
+  revGrowthPct?: number | null
+): number | null {
   if (v == null || !Number.isFinite(v)) return null;
+  if (archetype && !isMetricApplicable(archetype, 'psRatio')) return null;
   if (v <= 0) return 0.05;
+  if (archetype === 'HIGH_GROWTH_TECH' && revGrowthPct != null && Number.isFinite(revGrowthPct)) {
+    const g = Math.max(5, revGrowthPct);
+    const psToGrowth = v / g;
+    return lowerIsBetter(psToGrowth, 0.22, 0.42, 0.85);
+  }
   return lowerIsBetter(v, 2, 7, 18);
 }
 
-export function scorePb(v: number | null | undefined): number | null {
+export function scorePb(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId,
+  roePct?: number | null
+): number | null {
   if (v == null || !Number.isFinite(v)) return null;
+  if (archetype && !isMetricApplicable(archetype, 'pbRatio')) return null;
   if (v <= 0) return 0.1; // Negative book value
+  if (archetype === 'FINANCIAL') {
+    const justified = computeFinancialPbToJustifiedRatio(v, roePct);
+    if (justified) {
+      return lowerIsBetter(justified.pbToJustified, 0.78, 1.05, 1.5);
+    }
+    return lowerIsBetter(v, 1.0, 1.8, 3.0);
+  }
+  if (archetype === 'CYCLICAL' || archetype === 'REIT_UTILITY') {
+    return lowerIsBetter(v, 1.0, 2.0, 4.0);
+  }
   return lowerIsBetter(v, 2, 6, 16);
 }
 
-export function scoreFcfYield(v: number | null | undefined): number | null {
+export function scoreFcfYield(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'fcfYieldPct')) return null;
+  if (archetype === 'HIGH_GROWTH_TECH') return higherIsBetter(v, -2, 1.5, 4.5);
   return higherIsBetter(v, 0, 2.5, 6);
 }
 
-export function scoreRoic(v: number | null | undefined): number | null {
+export function scoreRoic(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'roicPct')) return null;
+  if (archetype === 'REIT_UTILITY') return higherIsBetter(v, 2, 6, 11);
+  if (archetype === 'CYCLICAL') return higherIsBetter(v, 2, 9, 17);
   return higherIsBetter(v, 2, 11, 22);
 }
 
-export function scoreRoe(v: number | null | undefined): number | null {
+export function scoreRoe(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'roePct')) return null;
+  if (archetype === 'FINANCIAL') return higherIsBetter(v, 6, 12, 18);
   return higherIsBetter(v, 2, 12, 25);
 }
 
-export function scoreGrossMargin(v: number | null | undefined): number | null {
+export function scoreGrossMargin(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'grossMarginPct')) return null;
+  if (archetype === 'HIGH_GROWTH_TECH') return higherIsBetter(v, 45, 65, 80);
+  if (archetype === 'CYCLICAL') return higherIsBetter(v, 12, 26, 45);
   return higherIsBetter(v, 20, 45, 70);
 }
 
-export function scoreOperatingMargin(v: number | null | undefined): number | null {
+export function scoreOperatingMargin(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'operatingMarginPct')) return null;
+  if (archetype === 'HIGH_GROWTH_TECH') return higherIsBetter(v, -15, 5, 22);
+  if (archetype === 'CYCLICAL') return higherIsBetter(v, 0, 9, 20);
   return higherIsBetter(v, 0, 15, 30);
 }
 
-export function scoreFcfMargin(v: number | null | undefined): number | null {
+export function scoreFcfMargin(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'fcfMarginPct')) return null;
+  if (archetype === 'HIGH_GROWTH_TECH') return higherIsBetter(v, -5, 10, 25);
   return higherIsBetter(v, 0, 12, 25);
 }
 
-export function scoreRuleOf40(v: number | null | undefined): number | null {
+export function scoreRuleOf40(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'ruleOf40')) return null;
   return higherIsBetter(v, 15, 38, 60);
 }
 
-export function scoreRevenueGrowth(v: number | null | undefined): number | null {
+export function scoreRevenueGrowth(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'revenueGrowthYoYPct')) return null;
+  if (archetype === 'HIGH_GROWTH_TECH') return higherIsBetter(v, 5, 18, 35);
+  if (archetype === 'FINANCIAL' || archetype === 'REIT_UTILITY' || archetype === 'DEFENSIVE_INCOME') {
+    return higherIsBetter(v, -2, 4, 11);
+  }
   return higherIsBetter(v, -5, 8, 22);
 }
 
-export function scoreEpsGrowth(v: number | null | undefined): number | null {
+export function scoreEpsGrowth(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'epsGrowthYoYPct')) return null;
+  if (archetype === 'CYCLICAL') {
+    if (v != null && Number.isFinite(v) && v > 65) return 0.55; // Peak-cycle surge caution
+    return higherIsBetter(v, -15, 6, 25);
+  }
+  if (archetype === 'FINANCIAL' || archetype === 'REIT_UTILITY' || archetype === 'DEFENSIVE_INCOME') {
+    return higherIsBetter(v, -5, 6, 15);
+  }
   return higherIsBetter(v, -10, 10, 25);
 }
 
-export function scoreDebtToEquity(v: number | null | undefined): number | null {
+export function scoreDebtToEquity(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
   if (v == null || !Number.isFinite(v)) return null;
+  if (archetype && !isMetricApplicable(archetype, 'debtToEquity')) return null;
   if (v < 0) return 0.05; // Negative shareholder equity
+  if (archetype === 'REIT_UTILITY') return lowerIsBetter(v, 0.8, 1.7, 3.0);
+  if (archetype === 'CYCLICAL') return lowerIsBetter(v, 0.3, 0.8, 1.8);
   return lowerIsBetter(v, 0.3, 1.0, 2.5);
 }
 
-export function scoreCurrentRatio(v: number | null | undefined): number | null {
+export function scoreCurrentRatio(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
+  if (archetype && !isMetricApplicable(archetype, 'currentRatio')) return null;
   return higherIsBetter(v, 0.8, 1.4, 2.2);
 }
 
@@ -200,8 +332,16 @@ export function scoreTer(v: number | null | undefined): number | null {
   return lowerIsBetter(v, 0.12, 0.30, 0.65);
 }
 
-export function scoreDividendYield(v: number | null | undefined): number | null {
+export function scoreDividendYield(
+  v: number | null | undefined,
+  archetype?: StockArchetypeId
+): number | null {
   if (v == null || !Number.isFinite(v) || v <= 0) return null; // 0% is normal for growth stocks (keep neutral)
+  if (archetype && !isMetricApplicable(archetype, 'dividendYieldPct')) return null;
+  if (archetype === 'REIT_UTILITY') {
+    if (v > 9.5) return lowerIsBetter(v, 7.5, 10, 15);
+    return higherIsBetter(v, 1.5, 3.5, 6.0);
+  }
   if (v > 8) return lowerIsBetter(v, 6, 9, 14); // Very high yield -> dividend-cut warning
   return higherIsBetter(v, 0.2, 1.5, 4.0);
 }
