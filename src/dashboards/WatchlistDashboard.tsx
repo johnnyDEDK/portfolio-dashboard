@@ -1742,19 +1742,105 @@ function SecurityResearchSheet({
 
         {/* Scrollable Sheet Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-          {/* Executive CIO Summary (shown on Overview tab) */}
+          {/* Executive CIO Summary + Reverse DCF + Forensic Gates (Overview tab) */}
           {sheetTab === 'overview' && (
-            <div className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-3.5 space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
-                CIO-Kurzurteil · {arch.label}
-              </div>
-              <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
-                {ev.executiveSummary}
-              </p>
-              {holdingEval && (
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  {holdingEval.holdingActionReason}
+            <div className="space-y-3">
+              <div className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
+                    CIO-Triage · {arch.label}
+                  </div>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border tabular-nums ${
+                      ev.dataConfidencePct >= 75
+                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                        : ev.dataConfidencePct >= 48
+                        ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                    title="Vollständigkeit der quantitativen Datenbasis (Forward-Schätzungen, 5J-Historie, Forensik, Analysten, Charttechnik)"
+                  >
+                    Daten-Konfidenz: {ev.dataConfidencePct} % ({ev.dataConfidenceLabel})
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                  {ev.executiveSummary}
                 </p>
+                {holdingEval && (
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    {holdingEval.holdingActionReason}
+                  </p>
+                )}
+
+                {/* Reverse-DCF Implied Expectations Strip */}
+                {(ev.impliedGrowth5YPct != null || f?.peForward != null || f?.piotroskiFScore != null) && (
+                  <div className="grid grid-cols-3 gap-2 pt-1 tabular-nums">
+                    <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
+                      <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                        <span>Reverse DCF</span>
+                        <InfoTip
+                          title="Eingepreistes 5J-Wachstum (Reverse DCF)"
+                          body="Berechnet, welches jährliche Gewinn-/FCF-Wachstum über die nächsten 5 Jahre bei 9,5 % Zielrendite im heutigen Kurs bereits eingepreist ist. Liegt es deutlich über der historischen 5J-CAGR, ist viel Optimismus eingepreist."
+                        />
+                      </div>
+                      <div className="text-xs font-bold text-slate-100 mt-0.5">
+                        {ev.impliedGrowth5YPct != null ? `${formatPercent(ev.impliedGrowth5YPct)} p.a.` : '–'}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
+                      <div className="text-[10px] text-slate-400">Fwd / TTM KGV</div>
+                      <div className="text-xs font-bold text-slate-100 mt-0.5">
+                        {f?.peForward != null ? `${fmtNum(f.peForward, 1)}x` : '–'}
+                        <span className="text-slate-500 font-normal"> / </span>
+                        {f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
+                      <div className="text-[10px] text-slate-400">Piotroski / 5J-CAGR</div>
+                      <div className="text-xs font-bold text-slate-100 mt-0.5">
+                        {f?.piotroskiFScore != null ? `${f.piotroskiFScore}/9` : '–'}
+                        <span className="text-slate-500 font-normal"> · </span>
+                        {f?.revenueCagr5YPct != null ? formatPercent(f.revenueCagr5YPct) : '–'}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-[10px] text-slate-500 pt-0.5">
+                  Quantitatives Triage-Signal — qualitative Faktoren (Burggraben, Management, Rechtsrisiken, Guidance) separat prüfen.
+                </p>
+              </div>
+
+              {/* Non-Compensatory Forensic Red-Flag Gates */}
+              {ev.forensicFlags.length > 0 && (
+                <div className="rounded-2xl bg-rose-950/25 border border-rose-500/35 p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-300">
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      Forensische Prüfhinweise ({ev.forensicFlags.length})
+                    </span>
+                    {ev.cappedByForensicGate && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-500/40">
+                        Urteil gedeckelt
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    {ev.forensicFlags.map((fl) => (
+                      <div
+                        key={fl.id}
+                        className={`rounded-xl px-2.5 py-1.5 border ${
+                          fl.severity === 'danger'
+                            ? 'bg-rose-500/12 border-rose-500/30 text-rose-200'
+                            : 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+                        }`}
+                      >
+                        <div className="font-semibold text-[11px]">{fl.title}</div>
+                        <div className="text-[11px] text-slate-300 leading-snug">{fl.detail}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           )}

@@ -28,6 +28,8 @@ import {
   Info,
 } from 'lucide-react';
 import { runMonteCarloProjection } from '../domain/analytics';
+import { computeLookThroughReport } from '../domain/lookthrough';
+import { computeMacroStressTests, computeMctrRiskBudget } from '../domain/portfolioRiskBudget';
 import { LookThroughSection } from './LookThroughSection';
 import {
   NetSwrCalculatorBlock,
@@ -100,7 +102,10 @@ export function AnalyticsDashboard({ snapshot, privacyMode }: AnalyticsDashboard
       </div>
 
       {subTab === 'risk' && (
-        <RiskSection deep={deep} audit={audit} ccy={snapshot.baseCurrency} privacyMode={privacyMode} />
+        <>
+          <RiskSection deep={deep} audit={audit} ccy={snapshot.baseCurrency} privacyMode={privacyMode} />
+          <ForwardRiskAndStressSection snapshot={snapshot} privacyMode={privacyMode} />
+        </>
       )}
       {subTab === 'cash' && (
         <CashAndTaxSection deep={deep} totalValue={perfAll.totalValue} ccy={snapshot.baseCurrency} privacyMode={privacyMode} />
@@ -1556,6 +1561,135 @@ function ForecastAndStressSection({
         ccy={ccy}
         privacyMode={privacyMode}
       />
+    </div>
+  );
+}
+
+function ForwardRiskAndStressSection({
+  snapshot,
+  privacyMode,
+}: {
+  snapshot: PortfolioSnapshot;
+  privacyMode: boolean;
+}) {
+  const ccy = snapshot.baseCurrency;
+  const riskBudget = useMemo(
+    () => computeMctrRiskBudget(snapshot.holdings),
+    [snapshot.holdings]
+  );
+  const stressTests = useMemo(() => {
+    const lt = computeLookThroughReport(snapshot.holdings, snapshot.accounts);
+    return computeMacroStressTests(snapshot, lt);
+  }, [snapshot]);
+
+  return (
+    <div className="space-y-4">
+      {/* 1. Macro & FX Stress-Test Matrix */}
+      <section className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+            Makro- &amp; Währungs-Stresstests (Look-Through)
+          </h3>
+          <InfoTip
+            title="Vorwärtsgerichtete Szenario-Stresstests"
+            body="Schätzt die sofortige Auswirkung von 4 konkreten Markt-, Zins- und Währungsschocks direkt auf Basis deiner durchleuchteten Sektor-, Regionen- (USD) und Cash-Quoten."
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          {stressTests.map((sc) => (
+            <div
+              key={sc.id}
+              className="rounded-xl bg-slate-950/75 border border-slate-800/80 p-3 space-y-1.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="font-bold text-slate-100">{sc.label}</div>
+                <div className="text-right shrink-0 tabular-nums">
+                  <div className="font-bold text-rose-400">
+                    {formatPercent(sc.estimatedImpactPct)}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {formatCurrency(sc.estimatedImpactEur, ccy, privacyMode, {
+                      signed: true,
+                      compact: true,
+                      decimals: 0,
+                    })}
+                  </div>
+                </div>
+              </div>
+              <div className="text-[11px] text-slate-400 leading-snug">{sc.assumption}</div>
+              <div className="text-[10px] text-indigo-300/90 font-medium">{sc.mainDriver}</div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 2. Marginal Contribution to Risk (Euler MCTR Risk Budget) */}
+      {riskBudget.items.length > 0 && (
+        <section className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Target className="w-4 h-4 text-amber-400 shrink-0" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                Risiko-Beitrag je Position (Euler MCTR)
+              </h3>
+              <InfoTip
+                title="Marginal Contribution to Risk (Euler-Zerlegung)"
+                body="Zeigt, wie viel Prozent deiner gesamten Portfolio-Schwankung (Volatilität) tatsächlich von jeder einzelnen Position verursacht werden — inklusive Korrelationen. Alle Positionen summieren sich exakt zu 100 %. Faktor > 1,3x = Risikoverstärker."
+                formula="Risikoanteil_i = w_i · (Σ · w)_i ÷ σ_p²"
+              />
+            </div>
+            <span className="text-[11px] font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/25 px-2.5 py-0.5 rounded-full tabular-nums">
+              Top 5 treiben {riskBudget.top5RiskConcentrationPct.toFixed(0)} % des Gesamtrisikos
+            </span>
+          </div>
+
+          <div className="space-y-2 text-xs tabular-nums">
+            {riskBudget.items.slice(0, 10).map((it) => {
+              const isAmplifier = it.riskToWeightRatio >= 1.3;
+              const isDampener = it.riskToWeightRatio <= 0.75;
+              return (
+                <div
+                  key={it.uuid}
+                  className="rounded-xl bg-slate-950/65 border border-slate-800/80 px-3 py-2 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-200 truncate">{it.name}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[10px] text-slate-400">
+                        Kapital {it.capitalWeightPct.toFixed(1)} %
+                      </span>
+                      <span className="font-bold text-slate-100">
+                        Risiko {it.riskSharePct.toFixed(1)} %
+                      </span>
+                      <span
+                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md border ${
+                          isAmplifier
+                            ? 'bg-rose-500/12 text-rose-300 border-rose-500/30'
+                            : isDampener
+                            ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
+                            : 'bg-slate-800 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        {it.riskToWeightRatio.toFixed(1)}x
+                      </span>
+                    </div>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden flex">
+                    <div
+                      className={`h-full rounded-full ${
+                        isAmplifier ? 'bg-rose-400' : isDampener ? 'bg-emerald-400' : 'bg-indigo-400'
+                      }`}
+                      style={{ width: `${Math.min(100, it.riskSharePct * 2.5)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

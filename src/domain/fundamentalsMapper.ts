@@ -45,6 +45,21 @@ export interface SecurityFundamentals {
   targetPrice1Y: number | null;
   targetUpsidePct: number | null;
   nextEarningsDate: string | null; // YYYY-MM-DD
+  // Forward Estimates, Forensic Quality & Multi-Year Trajectory (empirically verified TV columns)
+  peForward?: number | null;
+  epsForecastNextFy?: number | null;
+  evToRevenue?: number | null;
+  netDebt?: number | null;
+  ebitdaTtm?: number | null;
+  netDebtToEbitda?: number | null;
+  operatingCashFlowTtm?: number | null;
+  netIncomeTtm?: number | null;
+  /** FCF / Net Income (%) or OCF / Net Income (%) when profitable — institutional earnings-quality check */
+  cashConversionPct?: number | null;
+  dividendPayoutRatioPct?: number | null;
+  revenueCagr5YPct?: number | null;
+  piotroskiFScore?: number | null; // 0..9
+  altmanZScore?: number | null; // < 1.8 distress, > 3.0 safe
   // ETF-specific
   terPct: number | null;
   fetchedAt: number;
@@ -82,6 +97,17 @@ export const TV_SCANNER_COLUMNS = [
   'price_target_1y_delta',
   'AnalystRating',
   'earnings_release_next_date',
+  // Empirically verified forward & forensic columns (d[31]..d[39])
+  'earnings_per_share_forecast_next_fy',
+  'net_debt',
+  'ebitda_ttm',
+  'cash_f_operating_activities_ttm',
+  'net_income_ttm',
+  'dividend_payout_ratio_ttm',
+  'total_revenue_cagr_5y',
+  'enterprise_value_to_revenue_ttm',
+  'piotroski_f_score_ttm',
+  'altman_z_score_ttm',
 ] as const;
 
 function numOrNull(v: unknown): number | null {
@@ -174,6 +200,34 @@ export function mapTradingViewRow(
     nextEarningsDate = new Date(nextEarningsSec * 1000).toISOString().slice(0, 10);
   }
 
+  // Derived forward & forensic metrics (d[31]..d[40], safely null on legacy 31-col rows)
+  const epsForecastNextFy = numOrNull(d[31]);
+  const peForward =
+    close != null && close > 0 && epsForecastNextFy != null && epsForecastNextFy > 0.05
+      ? Number((close / epsForecastNextFy).toFixed(2))
+      : null;
+  const netDebt = numOrNull(d[32]);
+  const ebitdaTtm = numOrNull(d[33]);
+  const netDebtToEbitda =
+    netDebt != null && ebitdaTtm != null && ebitdaTtm > 0
+      ? Number((netDebt / ebitdaTtm).toFixed(2))
+      : null;
+  const operatingCashFlowTtm = numOrNull(d[34]);
+  const netIncomeTtm = numOrNull(d[35]);
+  // Cash conversion: prefer FCF / Net Income when both valid; fall back to OCF / Net Income
+  let cashConversionPct: number | null = null;
+  if (netIncomeTtm != null && netIncomeTtm > 0) {
+    const cf = freeCashFlow ?? operatingCashFlowTtm;
+    if (cf != null) {
+      cashConversionPct = Number(Math.max(-200, Math.min(300, (cf / netIncomeTtm) * 100)).toFixed(1));
+    }
+  }
+  const dividendPayoutRatioPct = numOrNull(d[36]);
+  const revenueCagr5YPct = numOrNull(d[37]);
+  const evToRevenue = numOrNull(d[38]);
+  const piotroskiFScore = numOrNull(d[39]);
+  const altmanZScore = numOrNull(d[40]);
+
   return {
     key,
     symbol: strOrNull(d[0]) || key,
@@ -186,9 +240,12 @@ export function mapTradingViewRow(
     closeInListingCcy: close,
     marketCap,
     peTtm: numOrNull(d[8]),
+    peForward,
+    epsForecastNextFy,
     pegRatio: numOrNull(d[9]),
     pbRatio: numOrNull(d[10]),
     psRatio: numOrNull(d[11]),
+    evToRevenue,
     evToEbitda: numOrNull(d[12]),
     fcfYieldPct,
     roePct: numOrNull(d[13]),
@@ -199,10 +256,20 @@ export function mapTradingViewRow(
     freeCashFlow,
     fcfMarginPct: numOrNull(d[19]),
     revenueGrowthYoYPct: numOrNull(d[20]),
+    revenueCagr5YPct,
     epsGrowthYoYPct: numOrNull(d[21]),
     debtToEquity: numOrNull(d[22]),
     currentRatio: numOrNull(d[23]),
+    netDebt,
+    ebitdaTtm,
+    netDebtToEbitda,
+    operatingCashFlowTtm,
+    netIncomeTtm,
+    cashConversionPct,
     dividendYieldPct: numOrNull(d[24]),
+    dividendPayoutRatioPct,
+    piotroskiFScore,
+    altmanZScore,
     beta: numOrNull(d[25]),
     tvTechnicalRating: numOrNull(d[26]),
     targetPrice1Y: numOrNull(d[27]),

@@ -1,0 +1,224 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { deduplicateSecurities, parsePortfolioBinary } from '../../parser/portfolioParser';
+import { buildPortfolioSnapshot } from '../engine';
+import type { SecurityFundamentals } from '../fundamentalsMapper';
+import { computeLookThroughReport } from '../lookthrough';
+import { computeMacroStressTests, computeMctrRiskBudget } from '../portfolioRiskBudget';
+import {
+  computeReverseDcfImpliedGrowth5Y,
+  evaluateWatchlist,
+} from '../watchlistAdvisor';
+import type { PortfolioClient, Security } from '../types';
+
+const REAL_PORTFOLIO_PATH = path.resolve(
+  process.cwd(),
+  'PortfolioPerformance_binary.backup-after-open.backup-after-open.backup.portfolio'
+);
+
+function makePriceSeries(start: number, end: number, days = 260) {
+  const out = [];
+  const baseEp = 20000;
+  for (let i = 0; i < days; i++) {
+    const close = start + ((end - start) * i) / (days - 1);
+    const date = new Date((baseEp + i) * 86_400_000).toISOString().slice(0, 10);
+    out.push({ date, epochDay: baseEp + i, close });
+  }
+  return out;
+}
+
+function makeSnapshot(securities: Security[]) {
+  const client: PortfolioClient = {
+    version: 1,
+    baseCurrency: 'EUR',
+    securities,
+    accounts: [{ uuid: 'a1', name: 'Cash', currencyCode: 'EUR', isRetired: false }],
+    portfolios: [{ uuid: 'p1', name: 'Depot', referenceAccountUuid: 'a1', isRetired: false }],
+    transactions: [
+      {
+        uuid: 't1',
+        type: 'DEPOSIT',
+        date: '2024-10-01',
+        timestamp: Date.parse('2024-10-01T00:00:00Z'),
+        amount: 10000,
+        currencyCode: 'EUR',
+        accountUuid: 'a1',
+        shares: 0,
+        units: [],
+      },
+    ],
+    watchlists: [{ name: 'WL', securityUuids: securities.map((s) => s.uuid) }],
+    taxonomies: [],
+    dashboards: [],
+    properties: {},
+  };
+  return buildPortfolioSnapshot(client);
+}
+
+function baseFund(overrides: Partial<SecurityFundamentals>): SecurityFundamentals {
+  return {
+    key: 'K',
+    symbol: 'SYM',
+    exchange: 'NASDAQ',
+    description: 'Test',
+    currency: 'USD',
+    sector: 'Technology Services',
+    industry: 'Packaged Software',
+    isEtf: false,
+    closeInListingCcy: 100,
+    marketCap: 40e9,
+    peTtm: 22,
+    peForward: 19,
+    pegRatio: 1.2,
+    pbRatio: 5,
+    psRatio: 5,
+    evToEbitda: 14,
+    fcfYieldPct: 4.5,
+    dividendYieldPct: 0,
+    roePct: 22,
+    roicPct: 20,
+    grossMarginPct: 70,
+    operatingMarginPct: 26,
+    netMarginPct: 20,
+    freeCashFlow: 1.8e9,
+    fcfMarginPct: 22,
+    debtToEquity: 0.3,
+    currentRatio: 2.0,
+    netDebtToEbitda: 0.5,
+    cashConversionPct: 105,
+    dividendPayoutRatioPct: 0,
+    revenueCagr5YPct: 16,
+    piotroskiFScore: 7,
+    altmanZScore: 4.5,
+    revenueGrowthYoYPct: 15,
+    epsGrowthYoYPct: 18,
+    beta: 1.0,
+    tvTechnicalRating: 0.4,
+    analystRating: 'StrongBuy',
+    targetPrice1Y: 130,
+    targetUpsidePct: 30,
+    nextEarningsDate: null,
+    terPct: null,
+    fetchedAt: Date.now(),
+    ...overrides,
+  };
+}
+
+describe('Institutional Research Gates, Reverse DCF & Euler MCTR', () => {
+  it('caps a dividend-trap + overleveraged stock at CAUTION despite bullish momentum & analysts', () => {
+    const sec: Security = {
+      uuid: 'sec-trap',
+      name: 'HighYield Trap Corp',
+      isin: 'US0000000001',
+      tickerSymbol: 'TRAP',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(80, 105),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 105 },
+    };
+    const fund = baseFund({
+      key: 'US0000000001',
+      sector: 'Consumer Non-Durables',
+      industry: 'Food: Major Diversified',
+      peTtm: 11,
+      peForward: 12,
+      dividendYieldPct: 7.2,
+      dividendPayoutRatioPct: 130, // Uncovered dividend!
+      netDebtToEbitda: 5.1, // Critical leverage!
+      revenueGrowthYoYPct: 2,
+      epsGrowthYoYPct: 1,
+      analystRating: 'StrongBuy',
+      targetUpsidePct: 25,
+    });
+
+    const [ev] = evaluateWatchlist(makeSnapshot([sec]), [sec.uuid], { US0000000001: fund });
+    expect(ev.cappedByForensicGate).toBe(true);
+    expect(ev.recommendation).toBe('CAUTION');
+    expect(ev.forensicFlags.some((f) => f.id === 'dividend_trap')).toBe(true);
+    expect(ev.forensicFlags.some((f) => f.id === 'leverage_danger')).toBe(true);
+  });
+
+  it('rewards earnings inflection (Fwd P/E << TTM) over earnings cliff (Fwd P/E >> TTM)', () => {
+    const sInflect: Security = {
+      uuid: 'sec-inflect',
+      name: 'Inflection Co',
+      isin: 'US0000000002',
+      tickerSymbol: 'INFL',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(90, 100),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 100 },
+    };
+    const sCliff: Security = {
+      uuid: 'sec-cliff',
+      name: 'Earnings Cliff Co',
+      isin: 'US0000000003',
+      tickerSymbol: 'CLIF',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(90, 100),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 100 },
+    };
+
+    const fInflect = baseFund({
+      key: 'US0000000002',
+      peTtm: 32,
+      peForward: 16,
+      pegRatio: null,
+    });
+    const fCliff = baseFund({
+      key: 'US0000000003',
+      peTtm: 16,
+      peForward: 28,
+      pegRatio: null,
+    });
+
+    const evals = evaluateWatchlist(
+      makeSnapshot([sInflect, sCliff]),
+      [sInflect.uuid, sCliff.uuid],
+      { US0000000002: fInflect, US0000000003: fCliff }
+    );
+    const evInflect = evals.find((e) => e.security.uuid === 'sec-inflect')!;
+    const evCliff = evals.find((e) => e.security.uuid === 'sec-cliff')!;
+
+    const valInflect = evInflect.pillars.find((p) => p.id === 'valuation')!.score!;
+    const valCliff = evCliff.pillars.find((p) => p.id === 'valuation')!.score!;
+    expect(valInflect).toBeGreaterThan(valCliff + 5);
+    expect(evCliff.forensicFlags.some((f) => f.id === 'earnings_cliff')).toBe(true);
+    expect(evInflect.forensicFlags.some((f) => f.id === 'earnings_cliff')).toBe(false);
+  });
+
+  it('computes sensible Reverse-DCF implied 5Y growth rates across multiples', () => {
+    const g15 = computeReverseDcfImpliedGrowth5Y(baseFund({ peForward: 15.4 }), 'QUALITY_COMPOUNDER')!;
+    const g28 = computeReverseDcfImpliedGrowth5Y(baseFund({ peForward: 28 }), 'QUALITY_COMPOUNDER')!;
+    const g45 = computeReverseDcfImpliedGrowth5Y(baseFund({ peForward: 45 }), 'QUALITY_COMPOUNDER')!;
+    expect(g15).toBeGreaterThan(-1);
+    expect(g15).toBeLessThan(6);
+    expect(g28).toBeGreaterThan(10);
+    expect(g45).toBeGreaterThan(g28 + 5);
+  });
+
+  it('satisfies Euler MCTR 100% risk-sum invariant and produces realistic stress tests on real portfolio', () => {
+    if (!fs.existsSync(REAL_PORTFOLIO_PATH)) return;
+    const buf = fs.readFileSync(REAL_PORTFOLIO_PATH);
+    const client = deduplicateSecurities(parsePortfolioBinary(new Uint8Array(buf)));
+    const snapshot = buildPortfolioSnapshot(client);
+
+    const budget = computeMctrRiskBudget(snapshot.holdings);
+    expect(budget.items.length).toBe(snapshot.holdings.length);
+    // Euler decomposition invariant: sum of all risk shares === 100.0%
+    expect(budget.totalRiskShareSumPct).toBeGreaterThanOrEqual(99.6);
+    expect(budget.totalRiskShareSumPct).toBeLessThanOrEqual(100.4);
+    expect(budget.portfolioAnnVolPct).toBeGreaterThan(5);
+    expect(budget.top5RiskConcentrationPct).toBeGreaterThan(20);
+
+    const lt = computeLookThroughReport(snapshot.holdings, snapshot.accounts);
+    const stresses = computeMacroStressTests(snapshot, lt);
+    expect(stresses.length).toBe(4);
+    for (const s of stresses) {
+      expect(s.estimatedImpactPct).toBeLessThan(0);
+      expect(s.estimatedImpactEur).toBeLessThan(0);
+    }
+  });
+});

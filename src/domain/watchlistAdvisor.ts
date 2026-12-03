@@ -85,12 +85,28 @@ export interface PillarScore {
   summary: string;
 }
 
+export interface ForensicFlag {
+  id: string;
+  severity: 'danger' | 'warning';
+  title: string;
+  detail: string;
+}
+
 export interface WatchlistEvaluation {
   security: Security;
   fundamentalsKey: string;
   fundamentals: SecurityFundamentals | null;
   archetype: StockArchetypeProfile;
   financialPbToJustified: { justifiedPb: number; pbToJustified: number } | null;
+  /** Implied 5-year annual earnings/FCF growth (%) priced into today's multiple at 9.5% required return */
+  impliedGrowth5YPct: number | null;
+  /** Non-compensatory forensic red-flag gates (leverage, dividend trap, cash conversion, SBC, earnings cliff) */
+  forensicFlags: ForensicFlag[];
+  /** True when a severe ('danger') forensic gate capped the recommendation at CAUTION */
+  cappedByForensicGate: boolean;
+  /** Quantitative research completeness score (0..100%) */
+  dataConfidencePct: number;
+  dataConfidenceLabel: 'Hoch' | 'Mittel' | 'Begrenzt';
   isEtf: boolean;
   technicals: WatchlistTechnicals;
   portfolioFit: WatchlistPortfolioFit;
@@ -637,6 +653,211 @@ function scoreTechnicals(t: WatchlistTechnicals): { score: number; summary: stri
   return { score: finalScore, summary: regimeText[t.trendRegime] };
 }
 
+/**
+ * Reverse-DCF: Solves for the 5-year annual earnings/FCF growth rate (g)
+ * implicitly priced into today's multiple at a 9.5% required return (r) and
+ * 3.0% perpetual terminal growth rate (gTerm -> terminal multiple 15.4x).
+ */
+export function computeReverseDcfImpliedGrowth5Y(
+  f: SecurityFundamentals | null,
+  archetypeId: StockArchetypeProfile['id']
+): number | null {
+  if (!f || f.isEtf || archetypeId === 'ETF' || archetypeId === 'CRYPTO') return null;
+  const multiple =
+    f.peForward != null && f.peForward > 0 && f.peForward < 200
+      ? f.peForward
+      : f.peTtm != null && f.peTtm > 0 && f.peTtm < 200
+      ? f.peTtm
+      : f.fcfYieldPct != null && f.fcfYieldPct > 0.5
+      ? 100 / f.fcfYieldPct
+      : null;
+  if (multiple == null) return null;
+
+  const r = 0.095;
+  const gTerm = 0.03;
+  const termMultiple = 1 / (r - gTerm); // ~15.38x
+
+  const pvForGrowth = (g: number): number => {
+    let pv = 0;
+    let cf = 1;
+    for (let yr = 1; yr <= 5; yr++) {
+      cf *= 1 + g;
+      pv += cf / (1 + r) ** yr;
+    }
+    const tv = (cf * (1 + gTerm)) * termMultiple / (1 + r) ** 5;
+    return pv + tv;
+  };
+
+  let lo = -0.20;
+  let hi = 0.55;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    if (pvForGrowth(mid) < multiple) lo = mid;
+    else hi = mid;
+  }
+  return Number((((lo + hi) / 2) * 100).toFixed(1));
+}
+
+/**
+ * Non-compensatory forensic red-flag gates.
+ * A 'danger' gate caps the verdict at CAUTION regardless of momentum or analyst hype.
+ */
+export function evaluateForensicGates(
+  f: SecurityFundamentals | null,
+  archetype: StockArchetypeProfile
+): ForensicFlag[] {
+  if (!f || f.isEtf || archetype.id === 'ETF' || archetype.id === 'CRYPTO') return [];
+  const flags: ForensicFlag[] = [];
+  const archId = archetype.id;
+
+  // 1. Leverage / Net Debt to EBITDA Gate (excluded for FINANCIAL; higher bar for REIT_UTILITY)
+  if (archId !== 'FINANCIAL' && f.netDebtToEbitda != null) {
+    const dangerLimit = archId === 'REIT_UTILITY' ? 6.5 : 4.2;
+    const warnLimit = archId === 'REIT_UTILITY' ? 5.0 : 3.0;
+    if (f.netDebtToEbitda > dangerLimit) {
+      flags.push({
+        id: 'leverage_danger',
+        severity: 'danger',
+        title: `Kritische Verschuldung (Net Debt/EBITDA ${f.netDebtToEbitda.toFixed(1)}x)`,
+        detail: `Nettoverschuldung liegt über ${dangerLimit}x EBITDA — hohes Refinanzierungs- und Zinsrisiko.`,
+      });
+    } else if (f.netDebtToEbitda > warnLimit) {
+      flags.push({
+        id: 'leverage_warn',
+        severity: 'warning',
+        title: `Erhöhte Nettoverschuldung (${f.netDebtToEbitda.toFixed(1)}x EBITDA)`,
+        detail: `Schuldenabbau und Zinsdeckung im Blick behalten.`,
+      });
+    }
+  }
+
+  // 2. Altman Z-Score Distress Gate (non-Financial, non-Utility/REIT)
+  if (
+    archId !== 'FINANCIAL' &&
+    archId !== 'REIT_UTILITY' &&
+    f.altmanZScore != null &&
+    f.altmanZScore < 1.8
+  ) {
+    flags.push({
+      id: 'altman_distress',
+      severity: 'warning',
+      title: `Altman Z-Score kritisch (${f.altmanZScore.toFixed(2)})`,
+      detail: `Werte unter 1,8 deuten statistisch auf erhöhten Bilanzstress hin.`,
+    });
+  }
+
+  // 3. Uncovered Dividend Trap Gate (non-REIT)
+  if (
+    archId !== 'REIT_UTILITY' &&
+    f.dividendYieldPct != null &&
+    f.dividendYieldPct >= 2.5 &&
+    f.dividendPayoutRatioPct != null &&
+    f.dividendPayoutRatioPct > 95
+  ) {
+    flags.push({
+      id: 'dividend_trap',
+      severity: 'danger',
+      title: `Ungedeckte Dividende (Payout ${f.dividendPayoutRatioPct.toFixed(0)} %)`,
+      detail: `Ausschüttung von ${f.dividendYieldPct.toFixed(1)} % übersteigt den laufenden Gewinn — Kürzungsrisiko (Dividendenfalle).`,
+    });
+  }
+
+  // 4. Cash-Conversion / Accruals Quality Gate (profitable non-Financials)
+  if (
+    archId !== 'FINANCIAL' &&
+    f.netIncomeTtm != null &&
+    f.netIncomeTtm > 0 &&
+    f.cashConversionPct != null &&
+    f.cashConversionPct < 55
+  ) {
+    flags.push({
+      id: 'cash_conversion',
+      severity: 'warning',
+      title: `Schwache Cash-Conversion (${f.cashConversionPct.toFixed(0)} %)`,
+      detail: `Freier Cashflow liegt deutlich unter dem ausgewiesenen GAAP-Gewinn — Ergebnisqualität & Working Capital prüfen.`,
+    });
+  }
+
+  // 5. SBC Dilution / Cash-Burn Gate for High-Growth Tech
+  if (archId === 'HIGH_GROWTH_TECH') {
+    if (f.netMarginPct != null && f.netMarginPct < -10 && (f.fcfMarginPct == null || f.fcfMarginPct < 0)) {
+      flags.push({
+        id: 'cash_burn',
+        severity: 'danger',
+        title: `Cash-Burn & unprofitabel (Nettomarge ${f.netMarginPct.toFixed(1)} %)`,
+        detail: `Negativer Cashflow bei hohen GAAP-Verlusten — Finanzierungs- und Verwässerungsrisiko.`,
+      });
+    } else if (f.netMarginPct != null && f.netMarginPct < -5 && (f.fcfMarginPct ?? 0) >= 10) {
+      flags.push({
+        id: 'sbc_dilution',
+        severity: 'warning',
+        title: `SBC-/Verwässerungs-Check (FCF ${f.fcfMarginPct?.toFixed(0)} % vs. GAAP ${f.netMarginPct.toFixed(1)} %)`,
+        detail: `Große Lücke zwischen positivem FCF und negativem GAAP-Gewinn deutet oft auf hohe Stock-Based Compensation (Aktienverwässerung) hin.`,
+      });
+    }
+  }
+
+  // 6. Piotroski F-Score Accounting Deterioration Gate
+  if (f.piotroskiFScore != null && f.piotroskiFScore <= 2) {
+    flags.push({
+      id: 'piotroski_weak',
+      severity: 'danger',
+      title: `Piotroski F-Score schwach (${f.piotroskiFScore}/9)`,
+      detail: `Mehrere Bilanz- und Profitabilitätstrends verschlechtern sich gleichzeitig.`,
+    });
+  }
+
+  // 7. Forward Earnings Cliff Gate (Forward P/E > 1.25x TTM P/E -> analysts expect earnings drop!)
+  if (
+    f.peForward != null &&
+    f.peTtm != null &&
+    f.peTtm > 0 &&
+    f.peForward > f.peTtm * 1.25
+  ) {
+    flags.push({
+      id: 'earnings_cliff',
+      severity: 'warning',
+      title: `Gewinn-Klippe erwartet (Fwd-KGV ${f.peForward.toFixed(1)}x vs. TTM ${f.peTtm.toFixed(1)}x)`,
+      detail: `Analysten erwarten sinkende Gewinne im nächsten Geschäftsjahr — optisch günstiges TTM-KGV kann täuschen.`,
+    });
+  }
+
+  return flags;
+}
+
+function computeDataConfidence(
+  f: SecurityFundamentals | null,
+  t: WatchlistTechnicals,
+  archetype: StockArchetypeProfile
+): { pct: number; label: 'Hoch' | 'Mittel' | 'Begrenzt' } {
+  if (archetype.id === 'CRYPTO') {
+    const pct = t.sma200 != null ? 55 : 30;
+    return { pct, label: pct >= 50 ? 'Mittel' : 'Begrenzt' };
+  }
+  if (archetype.id === 'ETF') {
+    let pts = 35;
+    if (t.sma200 != null) pts += 25;
+    if (f?.terPct != null) pts += 20;
+    if (f?.peTtm != null || f?.marketCap != null) pts += 20;
+    const pct = Math.min(100, pts);
+    return { pct, label: pct >= 75 ? 'Hoch' : pct >= 50 ? 'Mittel' : 'Begrenzt' };
+  }
+
+  let pts = 0;
+  if (t.sma200 != null) pts += 15;
+  if (f) {
+    pts += 20; // Base TTM fundamentals present
+    if (f.peForward != null) pts += 18; // Forward FY+1 estimate!
+    if (f.revenueCagr5YPct != null) pts += 12; // 5Y trajectory
+    if (f.netDebtToEbitda != null || archetype.id === 'FINANCIAL') pts += 10;
+    if (f.cashConversionPct != null || f.piotroskiFScore != null || archetype.id === 'FINANCIAL') pts += 10;
+    if (f.analystRating != null || f.targetUpsidePct != null) pts += 15;
+  }
+  const pct = Math.min(100, pts);
+  const label = pct >= 75 ? 'Hoch' : pct >= 48 ? 'Mittel' : 'Begrenzt';
+  return { pct, label };
+}
+
 function scoreValuation(
   f: SecurityFundamentals,
   archetype: StockArchetypeProfile
@@ -645,6 +866,16 @@ function scoreValuation(
   summary: string;
   financialPbToJustified: { justifiedPb: number; pbToJustified: number } | null;
 } {
+  // Effective P/E: prefer Forward FY+1 P/E (65% weight) blended with TTM P/E (35%) when available!
+  const effectivePe =
+    f.peForward != null && f.peForward > 0
+      ? f.peTtm != null && f.peTtm > 0
+        ? f.peForward * 0.65 + f.peTtm * 0.35
+        : f.peForward
+      : f.peTtm;
+  const hasEarningsCliff =
+    f.peForward != null && f.peTtm != null && f.peTtm > 0 && f.peForward > f.peTtm * 1.25;
+
   if (f.isEtf || archetype.id === 'ETF') {
     let s = 60;
     if (f.terPct != null) {
@@ -903,13 +1134,12 @@ function scoreValuation(
       else pts += 22 * 2.0;
     }
 
-    if (f.peTtm != null && f.peTtm > 0) {
+    if (effectivePe != null && effectivePe > 0) {
       count += 1.8;
-      if (f.peTtm < 14) pts += 92 * 1.8;
-      else if (f.peTtm < 20) pts += 76 * 1.8;
-      else if (f.peTtm < 27) pts += 58 * 1.8;
-      else if (f.peTtm < 35) pts += 38 * 1.8;
-      else pts += 20 * 1.8;
+      let pePts =
+        effectivePe < 14 ? 92 : effectivePe < 20 ? 76 : effectivePe < 27 ? 58 : effectivePe < 35 ? 38 : 20;
+      if (hasEarningsCliff) pePts = Math.max(18, pePts - 18);
+      pts += pePts * 1.8;
     }
 
     if (f.evToEbitda != null && f.evToEbitda > 0 && f.evToEbitda < 100) {
@@ -949,15 +1179,13 @@ function scoreValuation(
     else pts += 25 * 2.0;
   }
 
-  if (f.peTtm != null && f.peTtm > 0) {
-    count += 1.4;
+  if (effectivePe != null && effectivePe > 0) {
+    count += 1.5;
     const revG = f.revenueGrowthYoYPct ?? 0;
-    const adjPe = revG > 20 ? f.peTtm * 0.72 : revG > 10 ? f.peTtm * 0.85 : f.peTtm;
-    if (adjPe < 14) pts += 92 * 1.4;
-    else if (adjPe < 20) pts += 78 * 1.4;
-    else if (adjPe < 28) pts += 62 * 1.4;
-    else if (adjPe < 40) pts += 42 * 1.4;
-    else pts += 22 * 1.4;
+    const adjPe = revG > 20 ? effectivePe * 0.72 : revG > 10 ? effectivePe * 0.85 : effectivePe;
+    let pePts = adjPe < 14 ? 92 : adjPe < 20 ? 78 : adjPe < 28 ? 62 : adjPe < 40 ? 42 : 22;
+    if (hasEarningsCliff) pePts = Math.max(18, pePts - 20);
+    pts += pePts * 1.5;
   } else if (f.netMarginPct != null && f.netMarginPct < 0) {
     count += 1.0;
     pts += 32;
@@ -1660,6 +1888,18 @@ export function evaluateWatchlist(
       label = 'Nur Technik';
     }
 
+    // Institutional Forensic Gates (non-compensatory red flags), Reverse-DCF Implied Growth & Data Confidence
+    const impliedGrowth5YPct = computeReverseDcfImpliedGrowth5Y(fund, archetype.id);
+    const forensicFlags = evaluateForensicGates(fund, archetype);
+    const hasDangerGate = forensicFlags.some((fl) => fl.severity === 'danger');
+    let cappedByForensicGate = false;
+    if (hasDangerGate && (tier === 'STRONG_BUY' || tier === 'BUY' || tier === 'HOLD')) {
+      tier = 'CAUTION';
+      label = 'Red Flag';
+      cappedByForensicGate = true;
+    }
+    const dataConf = computeDataConfidence(fund, technicals, archetype);
+
     // Build archetype-consistent Bull Case & Bear Case (never citing N/A metrics!)
     const bullPoints: string[] = [];
     const bearPoints: string[] = [];
@@ -1969,6 +2209,11 @@ export function evaluateWatchlist(
       fundamentals: fund,
       archetype,
       financialPbToJustified: pVal.financialPbToJustified,
+      impliedGrowth5YPct,
+      forensicFlags,
+      cappedByForensicGate,
+      dataConfidencePct: dataConf.pct,
+      dataConfidenceLabel: dataConf.label,
       isEtf,
       technicals,
       portfolioFit,
