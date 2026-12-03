@@ -23,30 +23,73 @@ export async function saveNewsCache(store: NewsCacheStore): Promise<void> {
   }
 }
 
-async function fetchEntityNewsFromApi(entity: NewsEntity): Promise<RawNewsItem[]> {
+interface ApiNewsMeta {
+  tvStatus?: number;
+  gnewsStatus?: number;
+  yahooStatus?: number;
+  tvCount?: number;
+  gnewsCount?: number;
+  yahooCount?: number;
+}
+
+interface EntityFetchOutcome {
+  items: RawNewsItem[];
+  errorKind: 'none' | 'http' | 'html_fallback' | 'network' | 'empty_upstream';
+  detail?: string;
+}
+
+async function fetchEntityNewsFromApi(
+  entity: NewsEntity,
+  forceRefresh: boolean
+): Promise<EntityFetchOutcome> {
   const params = new URLSearchParams();
   if (entity.tvSymbol) params.set('tv', entity.tvSymbol);
   if (entity.gnewsQuery) params.set('q', entity.gnewsQuery);
   params.set('lang', entity.lang);
+  if (forceRefresh) params.set('_t', String(Date.now()));
 
   try {
     const resp = await fetch(`/api/news?${params.toString()}`, {
       headers: { Accept: 'application/json' },
+      cache: forceRefresh ? 'no-store' : 'default',
     });
-    if (!resp.ok) return [];
+    if (!resp.ok) {
+      return { items: [], errorKind: 'http', detail: `HTTP ${resp.status}` };
+    }
     const ct = resp.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) return [];
-    const json = (await resp.json()) as { items?: RawNewsItem[] };
-    return Array.isArray(json.items) ? json.items : [];
-  } catch {
-    return [];
+    if (!ct.includes('application/json')) {
+      return {
+        items: [],
+        errorKind: 'html_fallback',
+        detail: `Content-Type „${ct || 'unbekannt'}“ statt JSON (Proxy /api/news nicht aktiv)`,
+      };
+    }
+    const json = (await resp.json()) as { items?: RawNewsItem[]; meta?: ApiNewsMeta };
+    const items = Array.isArray(json.items) ? json.items : [];
+    if (items.length === 0 && json.meta) {
+      const m = json.meta;
+      return {
+        items: [],
+        errorKind: 'empty_upstream',
+        detail: `TV:${m.tvStatus ?? 0} · GNews:${m.gnewsStatus ?? 0} · Yahoo:${m.yahooStatus ?? 0}`,
+      };
+    }
+    return { items, errorKind: 'none' };
+  } catch (err) {
+    return {
+      items: [],
+      errorKind: 'network',
+      detail: err instanceof Error ? err.message : 'Netzwerkfehler',
+    };
   }
 }
 
-async function fetchCryptoWireFromApi(): Promise<RawNewsItem[]> {
+async function fetchCryptoWireFromApi(forceRefresh: boolean): Promise<RawNewsItem[]> {
   try {
-    const resp = await fetch('/api/news?crypto=1', {
+    const qs = forceRefresh ? `crypto=1&_t=${Date.now()}` : 'crypto=1';
+    const resp = await fetch(`/api/news?${qs}`, {
       headers: { Accept: 'application/json' },
+      cache: forceRefresh ? 'no-store' : 'default',
     });
     if (!resp.ok) return [];
     const ct = resp.headers.get('content-type') || '';
@@ -84,6 +127,7 @@ export async function fetchPortfolioNewsBatch(
   rawByEntityId: Record<string, RawNewsItem[]>;
   cacheUpdatedAt: number;
   fetchedFromNetwork: number;
+  diagnosticNote: string | null;
 }> {
   const { forceRefresh = false, onProgress } = options;
   const now = Date.now();
@@ -120,20 +164,31 @@ export async function fetchPortfolioNewsBatch(
 
   // Optional shared CoinDesk wire if any crypto entity needs refresh
   const hasCryptoToFetch = toFetch.some((e) => e.bucket === 'CRYPTO');
-  const cryptoWire = hasCryptoToFetch ? await fetchCryptoWireFromApi() : [];
+  const cryptoWire = hasCryptoToFetch ? await fetchCryptoWireFromApi(forceRefresh) : [];
 
   const concurrency = 5;
   let cursor = 0;
+  let htmlFallbackCount = 0;
+  let httpErrorSample: string | null = null;
+  let networkErrorSample: string | null = null;
+  let emptyUpstreamSample: string | null = null;
 
   async function worker() {
     while (cursor < toFetch.length) {
       const idx = cursor++;
       const entity = toFetch[idx];
-      const fetched = await fetchEntityNewsFromApi(entity);
+      const outcome = await fetchEntityNewsFromApi(entity, forceRefresh);
+      if (outcome.errorKind === 'html_fallback') htmlFallbackCount++;
+      else if (outcome.errorKind === 'http' && !httpErrorSample) httpErrorSample = outcome.detail ?? null;
+      else if (outcome.errorKind === 'network' && !networkErrorSample) networkErrorSample = outcome.detail ?? null;
+      else if (outcome.errorKind === 'empty_upstream' && !emptyUpstreamSample) {
+        emptyUpstreamSample = outcome.detail ?? null;
+      }
+
       const merged =
         entity.bucket === 'CRYPTO'
-          ? [...fetched, ...filterCryptoItemsForEntity(entity.id, cryptoWire)]
-          : fetched;
+          ? [...outcome.items, ...filterCryptoItemsForEntity(entity.id, cryptoWire)]
+          : outcome.items;
 
       if (merged.length > 0) {
         rawByEntityId[entity.id] = merged;
@@ -157,10 +212,26 @@ export async function fetchPortfolioNewsBatch(
     await saveNewsCache(cache);
   }
 
+  const totalLoaded = Object.values(rawByEntityId).reduce((s, arr) => s + arr.length, 0);
+  let diagnosticNote: string | null = null;
+  if (totalLoaded === 0 && toFetch.length > 0) {
+    if (htmlFallbackCount > 0) {
+      diagnosticNote =
+        'Der Endpunkt /api/news antwortet mit HTML statt JSON (entweder lokale Vorschau ohne API-Proxy oder alter PWA-Service-Worker — einmal Hard-Reload Shift+Reload oder Dev-Server neu starten).';
+    } else if (httpErrorSample) {
+      diagnosticNote = `News-Proxy /api/news lieferte ${httpErrorSample}.`;
+    } else if (networkErrorSample) {
+      diagnosticNote = `Netzwerkfehler beim Abruf von /api/news: ${networkErrorSample}.`;
+    } else if (emptyUpstreamSample) {
+      diagnosticNote = `Proxy /api/news erreichbar, aber alle Upstream-Feeds lieferten 0 Treffer (${emptyUpstreamSample}).`;
+    }
+  }
+
   const latestTs = Object.values(cache).reduce((m, c) => Math.max(m, c.fetchedAt), 0) || now;
   return {
     rawByEntityId,
     cacheUpdatedAt: latestTs,
     fetchedFromNetwork: toFetch.length,
+    diagnosticNote,
   };
 }

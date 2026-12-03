@@ -17,7 +17,7 @@ export interface RawNewsItem {
   url: string;
   source: string;
   publishedAt: number; // unix ms
-  origin: 'tv' | 'gnews' | 'coindesk';
+  origin: 'tv' | 'gnews' | 'coindesk' | 'yahoo';
   lang: 'de' | 'en';
 }
 
@@ -65,7 +65,7 @@ export interface RankedNewsItem {
   source: string;
   sourceTier: SourceTier;
   publishedAt: number;
-  origin: 'tv' | 'gnews' | 'coindesk';
+  origin: 'tv' | 'gnews' | 'coindesk' | 'yahoo';
   lang: 'de' | 'en';
   catalyst: CatalystType;
   catalystLabel: string;

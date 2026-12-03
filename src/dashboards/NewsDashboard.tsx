@@ -69,6 +69,7 @@ export function NewsDashboard({ snapshot }: { snapshot: PortfolioSnapshot }) {
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [loadedOnce, setLoadedOnce] = useState(false);
+  const [diagnosticNote, setDiagnosticNote] = useState<string | null>(null);
 
   const [scope, setScope] = useState<ScopeFilter>('all');
   const [catalystFilter, setCatalystFilter] = useState<CatalystType | 'ALL'>('ALL');
@@ -101,6 +102,7 @@ export function NewsDashboard({ snapshot }: { snapshot: PortfolioSnapshot }) {
         });
         setRawByEntityId(res.rawByEntityId);
         setUpdatedAt(res.cacheUpdatedAt);
+        setDiagnosticNote(res.diagnosticNote);
       } finally {
         setLoading(false);
         setProgress(null);
@@ -437,7 +439,8 @@ export function NewsDashboard({ snapshot }: { snapshot: PortfolioSnapshot }) {
             </p>
             <p className="text-xs text-slate-400 max-w-md mx-auto">
               {feed.stats.rawHeadlinesCount === 0
-                ? 'Der News-Proxy (/api/news) läuft serverseitig auf Cloudflare Pages. Klicke auf „News aktualisieren“ oder öffne die deployte App.'
+                ? diagnosticNote ||
+                  'Der News-Proxy (/api/news) läuft serverseitig auf Cloudflare Pages. Klicke auf „News aktualisieren“ oder öffne die deployte App.'
                 : 'Versuche einen anderen Katalysator- oder Bereichsfilter.'}
             </p>
           </div>
