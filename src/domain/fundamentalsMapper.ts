@@ -45,10 +45,17 @@ export interface SecurityFundamentals {
   targetPrice1Y: number | null;
   targetUpsidePct: number | null;
   nextEarningsDate: string | null; // YYYY-MM-DD
-  // Forward Estimates, Forensic Quality & Multi-Year Trajectory (empirically verified TV columns)
+  // Forward Estimates, Forensic Quality & Multi-Year Trajectory (empirically verified TV + SEC EDGAR columns)
   peForward?: number | null;
   epsForecastNextFy?: number | null;
+  revenueForecastNextFy?: number | null;
+  revenueGrowthForwardPct?: number | null;
+  evToSalesForward?: number | null;
   evToRevenue?: number | null;
+  rndToRevenuePct?: number | null;
+  sbcPctOfRevenue?: number | null;
+  fcfMarginExSbcPct?: number | null;
+  shareDilutionYoYPct?: number | null; // + = dilution, - = net buybacks
   netDebt?: number | null;
   ebitdaTtm?: number | null;
   netDebtToEbitda?: number | null;
@@ -108,6 +115,11 @@ export const TV_SCANNER_COLUMNS = [
   'enterprise_value_to_revenue_ttm',
   'piotroski_f_score_ttm',
   'altman_z_score_ttm',
+  // Empirically verified Forward Revenue & R&D columns (d[41]..d[44])
+  'revenue_forecast_next_fy',
+  'total_revenue_ttm',
+  'enterprise_value_current',
+  'research_and_dev_ratio_ttm',
 ] as const;
 
 function numOrNull(v: unknown): number | null {
@@ -227,6 +239,24 @@ export function mapTradingViewRow(
   const evToRevenue = numOrNull(d[38]);
   const piotroskiFScore = numOrNull(d[39]);
   const altmanZScore = numOrNull(d[40]);
+  const revenueForecastNextFy = numOrNull(d[41]);
+  const totalRevenueTtm = numOrNull(d[42]);
+  const enterpriseValueCurrent = numOrNull(d[43]);
+  const rndToRevenuePct = numOrNull(d[44]);
+
+  const revenueGrowthForwardPct =
+    revenueForecastNextFy != null &&
+    totalRevenueTtm != null &&
+    totalRevenueTtm > 0
+      ? Number((((revenueForecastNextFy - totalRevenueTtm) / totalRevenueTtm) * 100).toFixed(1))
+      : null;
+  const evToSalesForward =
+    enterpriseValueCurrent != null &&
+    enterpriseValueCurrent > 0 &&
+    revenueForecastNextFy != null &&
+    revenueForecastNextFy > 0
+      ? Number((enterpriseValueCurrent / revenueForecastNextFy).toFixed(2))
+      : null;
 
   return {
     key,
@@ -242,10 +272,14 @@ export function mapTradingViewRow(
     peTtm: numOrNull(d[8]),
     peForward,
     epsForecastNextFy,
+    revenueForecastNextFy,
+    revenueGrowthForwardPct,
+    evToSalesForward,
     pegRatio: numOrNull(d[9]),
     pbRatio: numOrNull(d[10]),
     psRatio: numOrNull(d[11]),
     evToRevenue,
+    rndToRevenuePct,
     evToEbitda: numOrNull(d[12]),
     fcfYieldPct,
     roePct: numOrNull(d[13]),

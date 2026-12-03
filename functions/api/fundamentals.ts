@@ -96,14 +96,147 @@ function cleanSearchName(name: string): string {
     .slice(0, 40);
 }
 
+let secTickerMapCache: Map<string, string> | null = null;
+
+async function getSecCikForTicker(ticker: string): Promise<string | null> {
+  const sym = ticker.trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '');
+  if (!sym) return null;
+  if (!secTickerMapCache) {
+    try {
+      const resp = await fetch('https://www.sec.gov/files/company_tickers.json', {
+        headers: {
+          'User-Agent': 'PortfolioDashboardResearch research@portfoliofrontend.local',
+          Accept: 'application/json',
+        },
+      });
+      if (!resp.ok) return null;
+      const json = (await resp.json()) as Record<string, { ticker?: string; cik_str?: number | string }>;
+      const map = new Map<string, string>();
+      for (const entry of Object.values(json)) {
+        if (entry?.ticker && entry?.cik_str != null) {
+          map.set(String(entry.ticker).toUpperCase(), String(entry.cik_str).padStart(10, '0'));
+        }
+      }
+      secTickerMapCache = map;
+    } catch {
+      return null;
+    }
+  }
+  return secTickerMapCache.get(sym) ?? null;
+}
+
+/**
+ * Fetches official US-GAAP Stock-Based Compensation (SBC % of Revenue) and YoY Share Dilution (%)
+ * from the free, official SEC EDGAR CompanyFacts XBRL API (10-K/10-Q).
+ */
+async function fetchSecEdgarSbcAndDilution(
+  ticker: string,
+  fcfMarginPct: number | null
+): Promise<{
+  sbcPctOfRevenue: number | null;
+  fcfMarginExSbcPct: number | null;
+  shareDilutionYoYPct: number | null;
+}> {
+  const empty = { sbcPctOfRevenue: null, fcfMarginExSbcPct: null, shareDilutionYoYPct: null };
+  try {
+    const cik = await getSecCikForTicker(ticker);
+    if (!cik) return empty;
+
+    const resp = await fetch(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
+      headers: {
+        'User-Agent': 'PortfolioDashboardResearch research@portfoliofrontend.local',
+        Accept: 'application/json',
+      },
+    });
+    if (!resp.ok) return empty;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const facts = (await resp.json()) as any;
+    const usGaap = facts?.facts?.['us-gaap'] || {};
+    const dei = facts?.facts?.dei || {};
+
+    type FactRow = { form?: string; fp?: string; end?: string; val?: number };
+    const getFyRows = (concept: string): FactRow[] => {
+      const units: FactRow[] = usGaap[concept]?.units?.USD || [];
+      return units
+        .filter((u) => u.form === '10-K' && u.fp === 'FY' && typeof u.val === 'number' && u.end)
+        .sort((a, b) => String(b.end).localeCompare(String(a.end)));
+    };
+
+    const sbcRows =
+      getFyRows('AllocatedShareBasedCompensationExpense').length > 0
+        ? getFyRows('AllocatedShareBasedCompensationExpense')
+        : getFyRows('ShareBasedCompensation');
+    const latestSbc = sbcRows[0] ?? null;
+
+    // Match revenue on the EXACT same fiscal-year end date as SBC so ratios are apples-to-apples!
+    const revCandidates = [
+      ...getFyRows('RevenueFromContractWithCustomerExcludingAssessedTax'),
+      ...getFyRows('Revenues'),
+      ...getFyRows('SalesRevenueNet'),
+    ];
+    let sbcPctOfRevenue: number | null = null;
+    if (latestSbc?.end && typeof latestSbc.val === 'number' && latestSbc.val >= 0) {
+      const samePeriodRev = revCandidates
+        .filter((r) => r.end === latestSbc.end && typeof r.val === 'number' && r.val > 0)
+        .sort((a, b) => (b.val ?? 0) - (a.val ?? 0))[0];
+      if (samePeriodRev?.val && samePeriodRev.val > 0) {
+        const pct = (latestSbc.val / samePeriodRev.val) * 100;
+        if (pct >= 0 && pct <= 120) sbcPctOfRevenue = Number(pct.toFixed(1));
+      }
+    }
+
+    const fcfMarginExSbcPct =
+      fcfMarginPct != null && sbcPctOfRevenue != null
+        ? Number((fcfMarginPct - sbcPctOfRevenue).toFixed(1))
+        : null;
+
+    const sharesRows: FactRow[] = (dei.EntityCommonStockSharesOutstanding?.units?.shares || [])
+      .filter((u: FactRow) => typeof u.val === 'number' && u.val > 0 && u.end)
+      .sort((a: FactRow, b: FactRow) => String(b.end).localeCompare(String(a.end)));
+
+    let shareDilutionYoYPct: number | null = null;
+    if (sharesRows.length >= 2 && sharesRows[0].end) {
+      const latestMs = Date.parse(sharesRows[0].end);
+      const prevYear = sharesRows.find(
+        (r) => r.end && latestMs - Date.parse(r.end) >= 300 * 86_400_000 && latestMs - Date.parse(r.end) <= 460 * 86_400_000
+      );
+      if (prevYear?.val && sharesRows[0].val) {
+        const dil = ((sharesRows[0].val - prevYear.val) / prevYear.val) * 100;
+        // Guard against unadjusted stock splits (> 40% jump in 1 year)
+        if (Math.abs(dil) < 40) {
+          shareDilutionYoYPct = Number(dil.toFixed(2));
+        }
+      }
+    }
+
+    return { sbcPctOfRevenue, fcfMarginExSbcPct, shareDilutionYoYPct };
+  } catch {
+    return empty;
+  }
+}
+
 /**
  * Cloudflare Pages Function: GET /api/fundamentals?isin=...&ticker=...&name=...
+ * Also supports fast SEC EDGAR US-GAAP enrichment: GET /api/fundamentals?secTicker=SNOW&fcfMargin=24
  * Privacy-preserving: receives ONLY public identifiers (ISIN / ticker / security name),
  * never any portfolio amounts, shares, or user data.
- * Returns comprehensive institutional valuation, quality, growth, and Wall Street analyst consensus data.
  */
 export async function onRequestGet(context: { request: Request }): Promise<Response> {
   const url = new URL(context.request.url);
+  const secTicker = (url.searchParams.get('secTicker') || '').trim().toUpperCase();
+  if (secTicker && /^[A-Z0-9.-]{1,10}$/.test(secTicker)) {
+    const fcfParam = url.searchParams.get('fcfMargin');
+    const fcfMargin = fcfParam != null && fcfParam !== '' && Number.isFinite(Number(fcfParam)) ? Number(fcfParam) : null;
+    const secData = await fetchSecEdgarSbcAndDilution(secTicker, fcfMargin);
+    return new Response(JSON.stringify(secData), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=86400',
+      },
+    });
+  }
+
   const isin = (url.searchParams.get('isin') || '').trim().toUpperCase();
   const ticker = (url.searchParams.get('ticker') || '').trim();
   const name = (url.searchParams.get('name') || '').trim();

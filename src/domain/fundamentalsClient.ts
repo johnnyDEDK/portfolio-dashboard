@@ -57,6 +57,38 @@ async function fetchExtraEtfDirect(
   }
 }
 
+async function enrichUsStockWithSecEdgar(
+  f: SecurityFundamentals
+): Promise<SecurityFundamentals> {
+  const ex = f.exchange.toUpperCase();
+  const isUsListing =
+    !f.isEtf &&
+    (ex === 'NASDAQ' || ex === 'NYSE' || ex === 'AMEX' || f.currency === 'USD') &&
+    /^[A-Z]{1,5}$/.test(f.symbol.toUpperCase());
+  if (!isUsListing) return f;
+
+  try {
+    const params = new URLSearchParams({ secTicker: f.symbol.toUpperCase() });
+    if (f.fcfMarginPct != null) params.set('fcfMargin', String(f.fcfMarginPct));
+    const resp = await fetch(`/api/fundamentals?${params.toString()}`);
+    const ct = resp.headers.get('content-type') || '';
+    if (!resp.ok || !ct.includes('json')) return f;
+    const sec = (await resp.json()) as {
+      sbcPctOfRevenue?: number | null;
+      fcfMarginExSbcPct?: number | null;
+      shareDilutionYoYPct?: number | null;
+    };
+    return {
+      ...f,
+      sbcPctOfRevenue: sec.sbcPctOfRevenue ?? f.sbcPctOfRevenue ?? null,
+      fcfMarginExSbcPct: sec.fcfMarginExSbcPct ?? f.fcfMarginExSbcPct ?? null,
+      shareDilutionYoYPct: sec.shareDilutionYoYPct ?? f.shareDilutionYoYPct ?? null,
+    };
+  } catch {
+    return f;
+  }
+}
+
 async function fetchViaProxyFallback(
   sec: Security,
   key: string
@@ -287,7 +319,7 @@ export async function fetchWatchlistFundamentalsBatch(
             mapped = await fetchViaProxyFallback(sec, key);
           }
           if (mapped) {
-            results[key] = mapped;
+            results[key] = await enrichUsStockWithSecEdgar(mapped);
           }
         } finally {
           done++;
@@ -309,7 +341,7 @@ export async function fetchWatchlistFundamentalsBatch(
             mapped = await fetchViaProxyFallback(sec, key);
           }
           if (mapped) {
-            results[key] = mapped;
+            results[key] = await enrichUsStockWithSecEdgar(mapped);
           }
         } finally {
           done++;

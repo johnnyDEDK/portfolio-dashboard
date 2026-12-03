@@ -2517,6 +2517,82 @@ function SecurityResearchSheet({
                         : 'Aktuelle jährliche Dividende im Verhältnis zum Aktienkurs. Primäre Kennzahl bei Finanzwerten, Versorgern/REITs und Defensivtiteln; bei Wachstumsaktien neutral.',
                     }}
                   />
+                  {!ev.isEtf && (f?.evToSalesForward != null || f?.revenueGrowthForwardPct != null) && (
+                    <MetricLine
+                      label="Fwd EV/Sales / Umsatz"
+                      value={
+                        <span className="inline-flex items-center gap-1 text-slate-200">
+                          <span>{f?.evToSalesForward != null ? `${fmtNum(f.evToSalesForward, 1)}x` : '–'}</span>
+                          <span className="text-slate-600">/</span>
+                          <span>
+                            {f?.revenueGrowthForwardPct != null
+                              ? formatPercent(f.revenueGrowthForwardPct)
+                              : '–'}
+                          </span>
+                        </span>
+                      }
+                      info={{
+                        title: 'Forward EV/Sales & Forward-Umsatzwachstum (FY+1)',
+                        body: 'Unternehmenswert geteilt durch den erwarteten Jahresumsatz des nächsten Geschäftsjahres (FY+1) sowie das implizite Forward-Umsatzwachstum laut Analystenkonsens.',
+                      }}
+                    />
+                  )}
+                  {!ev.isEtf && f?.rndToRevenuePct != null && (
+                    <MetricLine
+                      label="F&E-Quote (R&D)"
+                      value={`${fmtNum(f.rndToRevenuePct, 1)} %`}
+                      info={{
+                        title: 'Forschungs- & Entwicklungsquote (R&D % vom Umsatz)',
+                        body: 'Anteil des Umsatzes, der direkt in Forschung & Entwicklung reinvestiert wird. Bei Deep Tech & Software sind 15–35 % ein starker Innovations-Indikator.',
+                      }}
+                    />
+                  )}
+                  {!ev.isEtf && (f?.sbcPctOfRevenue != null || f?.shareDilutionYoYPct != null) && (
+                    <MetricLine
+                      label="SBC / FCF ex SBC / Akt. YoY"
+                      value={
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          <span
+                            className={
+                              (f?.sbcPctOfRevenue ?? 0) >= 20
+                                ? 'text-rose-400'
+                                : (f?.sbcPctOfRevenue ?? 0) >= 10
+                                ? 'text-amber-300'
+                                : 'text-emerald-400'
+                            }
+                          >
+                            {f?.sbcPctOfRevenue != null ? `${fmtNum(f.sbcPctOfRevenue, 1)}%` : '–'}
+                          </span>
+                          <span className="text-slate-600">/</span>
+                          <span
+                            className={
+                              (f?.fcfMarginExSbcPct ?? 0) < 0 ? 'text-rose-400' : 'text-emerald-400'
+                            }
+                          >
+                            {f?.fcfMarginExSbcPct != null ? `${fmtNum(f.fcfMarginExSbcPct, 1)}%` : '–'}
+                          </span>
+                          <span className="text-slate-600">/</span>
+                          <span
+                            className={
+                              (f?.shareDilutionYoYPct ?? 0) >= 3
+                                ? 'text-rose-400'
+                                : (f?.shareDilutionYoYPct ?? 0) < 0
+                                ? 'text-emerald-400'
+                                : 'text-slate-300'
+                            }
+                          >
+                            {f?.shareDilutionYoYPct != null
+                              ? formatPercent(f.shareDilutionYoYPct)
+                              : '–'}
+                          </span>
+                        </span>
+                      }
+                      info={{
+                        title: 'SEC EDGAR: Stock-Based Compensation & Verwässerung',
+                        body: 'Offizielle US-GAAP-Daten (10-K/10-Q): SBC in % vom Umsatz, reale FCF-Marge nach Abzug von SBC (Owner Earnings) und jährliche Veränderung der Aktienanzahl (+ = Verwässerung, − = Aktienrückkäufe).',
+                      }}
+                    />
+                  )}
                 </div>
               </div>
 

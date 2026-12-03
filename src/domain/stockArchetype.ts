@@ -114,7 +114,7 @@ const ARCHETYPE_PROFILES: Record<StockArchetypeId, StockArchetypeProfile> = {
     primaryMetricsSummary: 'Umsatzwachstum YoY, Rule of 40, KUV ÷ Wachstum, Brutto- & FCF-Marge',
     excludedMetricsSummary: 'KBV, Dividendenrendite, EV/EBITDA (bei hoher Reinvestition)',
     dataGapCaveat:
-      'TTM-Feed enthält keine Forward-Schätzungen (NTM), Net-Dollar-Retention (NDR) oder Stock-Based-Compensation-Quote (SBC) — FCF-Marge ggf. durch SBC überzeichnet.',
+      'Enthält Forward-Umsatz, F&E-Quote sowie (für US-Aktien via SEC EDGAR) exakte SBC- & Verwässerungsdaten. SaaS-Kundenmetriken wie Net-Dollar-Retention (NDR) & RPO stehen nur im Fließtext der Quartalsberichte.',
     pillarWeights: {
       valuation: 0.18,
       quality: 0.20,
@@ -154,7 +154,7 @@ const ARCHETYPE_PROFILES: Record<StockArchetypeId, StockArchetypeProfile> = {
     primaryMetricsSummary: 'ROIC, PEG-Ratio, FCF-Rendite, Brutto-/FCF-Marge, Umsatz- & EPS-Wachstum',
     excludedMetricsSummary: 'KBV (bei Asset-Light/Rückkäufen verzerrt), Rule of 40 (außer Software)',
     dataGapCaveat:
-      'TTM-Basis ohne 12M-Forward-KGV — bei stark wachsenden Compoundern liegt das Forward-KGV oft spürbar unter dem angezeigten TTM-KGV.',
+      'Enthält Forward-KGV (FY+1), Forward-Umsatz & 5J-Umsatz-CAGR. Qualitative Faktoren (Burggraben, Preissetzungsmacht, Management) separat prüfen.',
     pillarWeights: {
       valuation: 0.24,
       quality: 0.26,

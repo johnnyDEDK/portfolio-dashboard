@@ -778,8 +778,37 @@ export function evaluateForensicGates(
     });
   }
 
-  // 5. SBC Dilution / Cash-Burn Gate for High-Growth Tech
-  if (archId === 'HIGH_GROWTH_TECH') {
+  // 5. SBC Dilution / Cash-Burn Gate (exact SEC EDGAR US-GAAP when available, else FCF-vs-GAAP proxy)
+  if (f.sbcPctOfRevenue != null || f.shareDilutionYoYPct != null) {
+    const highSbc = f.sbcPctOfRevenue != null && f.sbcPctOfRevenue >= 18;
+    const highDilution = f.shareDilutionYoYPct != null && f.shareDilutionYoYPct >= 3.5;
+    const severeDilutionAndNegRealFcf =
+      (f.shareDilutionYoYPct != null && f.shareDilutionYoYPct >= 5.0 && (f.fcfMarginExSbcPct ?? 0) < 0) ||
+      (f.sbcPctOfRevenue != null && f.sbcPctOfRevenue >= 30 && (f.fcfMarginExSbcPct ?? 0) < -5);
+
+    if (severeDilutionAndNegRealFcf) {
+      flags.push({
+        id: 'sbc_dilution_danger',
+        severity: 'danger',
+        title: `Starke Verwässerung & SBC (SBC ${f.sbcPctOfRevenue?.toFixed(1) ?? '–'} % · FCF exkl. SBC ${f.fcfMarginExSbcPct?.toFixed(1) ?? '–'} %)`,
+        detail: `Echter Owner-Earnings-FCF nach Stock-Based Compensation ist deutlich negativ${
+          f.shareDilutionYoYPct != null ? ` (Aktienanzahl ${f.shareDilutionYoYPct >= 0 ? '+' : ''}${f.shareDilutionYoYPct.toFixed(1)} % YoY)` : ''
+        }.`,
+      });
+    } else if (highSbc || highDilution) {
+      flags.push({
+        id: 'sbc_dilution',
+        severity: 'warning',
+        title: `Erhöhte SBC-Vergütung (${f.sbcPctOfRevenue != null ? `SBC ${f.sbcPctOfRevenue.toFixed(1)} % v. Umsatz` : ''}${
+          f.sbcPctOfRevenue != null && f.shareDilutionYoYPct != null ? ' · ' : ''
+        }${f.shareDilutionYoYPct != null ? `Aktien ${f.shareDilutionYoYPct >= 0 ? '+' : ''}${f.shareDilutionYoYPct.toFixed(1)} % YoY` : ''})`,
+        detail:
+          f.fcfMarginExSbcPct != null
+            ? `Reale FCF-Marge nach Abzug der Stock-Based Compensation beträgt ${f.fcfMarginExSbcPct.toFixed(1)} % (SEC 10-K).`
+            : `Aktienbasierte Vergütung schmälert den realen Aktionärsgewinn.`,
+      });
+    }
+  } else if (archId === 'HIGH_GROWTH_TECH') {
     if (f.netMarginPct != null && f.netMarginPct < -10 && (f.fcfMarginPct == null || f.fcfMarginPct < 0)) {
       flags.push({
         id: 'cash_burn',
