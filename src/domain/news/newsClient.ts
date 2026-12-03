@@ -90,8 +90,18 @@ export async function fetchPortfolioNewsBatch(
   const cache = await loadNewsCache();
   const rawByEntityId: Record<string, RawNewsItem[]> = {};
 
+  // Cap automatic batch size to top 36 highest-priority entities (all open depot holdings/themes/cryptos
+  // plus top watchlist movers) so giant watchlists (100+ titles) never trigger upstream rate-limits!
+  const prioritized = entities.filter((e) => e.inPortfolio);
+  const watchlistOnly = entities.filter((e) => !e.inPortfolio);
+  const maxTotal = Math.max(36, prioritized.length);
+  const targetEntities = [
+    ...prioritized,
+    ...watchlistOnly.slice(0, Math.max(0, maxTotal - prioritized.length)),
+  ];
+
   const toFetch: NewsEntity[] = [];
-  for (const entity of entities) {
+  for (const entity of targetEntities) {
     const cached = cache[entity.id];
     const isFresh =
       !forceRefresh &&
@@ -105,8 +115,8 @@ export async function fetchPortfolioNewsBatch(
     }
   }
 
-  let completed = entities.length - toFetch.length;
-  onProgress?.(completed, entities.length, '');
+  let completed = targetEntities.length - toFetch.length;
+  onProgress?.(completed, targetEntities.length, '');
 
   // Optional shared CoinDesk wire if any crypto entity needs refresh
   const hasCryptoToFetch = toFetch.some((e) => e.bucket === 'CRYPTO');
@@ -136,7 +146,7 @@ export async function fetchPortfolioNewsBatch(
       }
 
       completed++;
-      onProgress?.(completed, entities.length, entity.shortLabel);
+      onProgress?.(completed, targetEntities.length, entity.shortLabel);
     }
   }
 
