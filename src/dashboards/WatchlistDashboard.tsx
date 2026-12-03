@@ -522,8 +522,27 @@ export function WatchlistDashboard({
 
   const handleSelectSecurity = useCallback((uuid: string) => {
     setExpandedUuid(uuid);
-    setMobileSheetOpen(true);
+    // Only open the mobile slide-up sheet on viewports below lg (1024px).
+    // Mounting the hidden mobile sheet on desktop would lock document.body.style.overflow = 'hidden'.
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setMobileSheetOpen(true);
+    }
   }, []);
+
+  // Automatically close mobile sheet if viewport is resized to desktop (lg+)
+  useEffect(() => {
+    if (!mobileSheetOpen || typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMobileSheetOpen(false);
+    };
+    if (mq.matches) {
+      setMobileSheetOpen(false);
+      return;
+    }
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [mobileSheetOpen]);
 
   const desktopSelectedEv = useMemo(() => {
     if (!activeSelectedUuid) return null;
@@ -1135,6 +1154,7 @@ export function WatchlistDashboard({
                     holdingEval={ev}
                     ccy={ccy}
                     privacyMode={privacyMode}
+                    activeSortMode={pfSortMode}
                     isSelected={activeSelectedUuid === ev.security.uuid}
                     onOpen={() => handleSelectSecurity(ev.security.uuid)}
                   />
@@ -1296,6 +1316,7 @@ export function WatchlistDashboard({
                     ev={ev}
                     ccy={ccy}
                     privacyMode={privacyMode}
+                    activeSortMode={wlSortMode}
                     isSelected={activeSelectedUuid === ev.security.uuid}
                     onOpen={() => handleSelectSecurity(ev.security.uuid)}
                   />
@@ -1348,6 +1369,7 @@ function WatchlistCard({
   holdingEval,
   ccy,
   privacyMode,
+  activeSortMode,
   isSelected = false,
   onOpen,
 }: {
@@ -1355,6 +1377,7 @@ function WatchlistCard({
   holdingEval?: HoldingResearchEvaluation;
   ccy: string;
   privacyMode: boolean;
+  activeSortMode?: WatchlistSortMode | PortfolioSortMode;
   isSelected?: boolean;
   onOpen: () => void;
 }) {
@@ -1366,6 +1389,85 @@ function WatchlistCard({
   const tax = holdingEval?.taxImpact;
   const arch = ev.archetype;
   const archId = arch.id;
+
+  // Highlight the exact value being sorted by right in the list row (Score & Weight are already always visible)
+  const sortBadge: { label: string; value: string; cls: string } | null = (() => {
+    switch (activeSortMode) {
+      case 'upside': {
+        const u = f?.targetUpsidePct;
+        return {
+          label: 'Upside',
+          value: u != null ? formatPercent(u) : '–',
+          cls:
+            u == null
+              ? 'bg-slate-800/80 text-slate-400 border-slate-700'
+              : u >= 15
+              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+              : u >= 0
+              ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+              : 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+        };
+      }
+      case 'pe': {
+        const pe = f?.peTtm && f.peTtm > 0 ? f.peTtm : null;
+        return {
+          label: 'KGV',
+          value: pe != null ? `${fmtNum(pe, 1)}x` : '–',
+          cls:
+            pe == null
+              ? 'bg-slate-800/80 text-slate-400 border-slate-700'
+              : pe <= 18
+              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+              : pe <= 35
+              ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+              : 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+        };
+      }
+      case 'momentum': {
+        const m = t.ret12MPct;
+        return {
+          label: '12M',
+          value: m != null ? formatPercent(m) : '–',
+          cls:
+            m == null
+              ? 'bg-slate-800/80 text-slate-400 border-slate-700'
+              : m >= 0
+              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+              : 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+        };
+      }
+      case 'rsi': {
+        const rsi = t.rsi14;
+        return {
+          label: 'RSI',
+          value: rsi != null ? fmtNum(rsi, 0) : '–',
+          cls:
+            rsi == null
+              ? 'bg-slate-800/80 text-slate-400 border-slate-700'
+              : rsi <= 35
+              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+              : rsi >= 70
+              ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+              : 'bg-indigo-500/15 text-indigo-200 border-indigo-500/35',
+        };
+      }
+      case 'taxHurdle': {
+        const h = tax?.reinvestmentHurdlePct;
+        return {
+          label: 'Steuer-Hürde',
+          value: h != null ? (h > 0.05 ? `+${h.toFixed(1)} %` : '0,0 %') : '–',
+          cls:
+            h == null
+              ? 'bg-slate-800/80 text-slate-400 border-slate-700'
+              : h >= 5
+              ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+        };
+      }
+      default:
+        return null;
+    }
+  })();
 
   // Strict badge budget: show at most ONE high-priority secondary alert pill on the list row
   const priorityAlert: { label: string; cls: string } | null =
@@ -1464,13 +1566,22 @@ function WatchlistCard({
                   </span>
                 </>
               )}
-              {priorityAlert && (
+              {sortBadge && (
                 <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border tabular-nums ${priorityAlert.cls}`}
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border tabular-nums ${sortBadge.cls}`}
+                  title={`Aktive Sortier-Kennzahl: ${sortBadge.label}`}
                 >
-                  {priorityAlert.label}
+                  {sortBadge.label}: {sortBadge.value}
                 </span>
               )}
+              {priorityAlert &&
+                !(activeSortMode === 'taxHurdle' && priorityAlert.label.startsWith('Steuer-Hürde')) && (
+                  <span
+                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border tabular-nums ${priorityAlert.cls}`}
+                  >
+                    {priorityAlert.label}
+                  </span>
+                )}
             </div>
           </div>
 
@@ -1704,9 +1815,10 @@ function SecurityResearchSheet({
     minWindowPoints: 8,
   });
 
-  // Lock background scroll & support Escape to close ONLY for mobile modal sheet (never for desktop inline pane!)
+  // Lock background scroll & support Escape to close ONLY for mobile modal sheet (never on desktop!)
   useEffect(() => {
     if (isDesktopPane) return;
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
@@ -1864,11 +1976,12 @@ function SecurityResearchSheet({
                 <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
                   {ev.executiveSummary}
                 </p>
-                {holdingEval && (
-                  <p className="text-xs text-slate-400 leading-relaxed">
-                    {holdingEval.holdingActionReason}
-                  </p>
-                )}
+                {holdingEval &&
+                  holdingEval.holdingActionReason.trim() !== ev.executiveSummary.trim() && (
+                    <p className="text-xs text-slate-400 leading-relaxed">
+                      {holdingEval.holdingActionReason}
+                    </p>
+                  )}
 
                 {/* Reverse-DCF Implied Expectations Strip */}
                 {(ev.impliedGrowth5YPct != null || f?.peForward != null || f?.piotroskiFScore != null) && (
