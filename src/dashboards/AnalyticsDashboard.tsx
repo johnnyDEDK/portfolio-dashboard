@@ -46,6 +46,11 @@ import {
   MONTH_NAMES_SHORT,
 } from '../components/Formatters';
 import { InfoTip } from '../components/InfoTip';
+import {
+  ChartRangeSlider,
+  ChartZoomToolbar,
+  useChartZoom,
+} from '../components/ChartZoomControls';
 import { KpiCard } from '../components/KpiCard';
 
 type SubTab = 'risk' | 'cash' | 'attribution' | 'lookthrough' | 'sleeves' | 'tax' | 'forecast';
@@ -158,6 +163,10 @@ function RiskSection({
   privacyMode: boolean;
 }) {
   const r = deep.risk;
+  const ddZoom = useChartZoom(r.underwaterSeries, {
+    valueKeys: ['drawdownPct'],
+    allowLogScale: false,
+  });
   const [rollingWin, setRollingWin] = useState<1 | 3 | 5>(() =>
     r.rolling.some((x) => x.windowYears === 3) ? 3 : (r.rolling[0]?.windowYears ?? 1)
   );
@@ -248,21 +257,24 @@ function RiskSection({
 
       {/* Underwater Drawdown Chart */}
       <section className="rounded-3xl bg-slate-900/90 border border-slate-800/80 p-4 sm:p-5 space-y-2">
-        <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-bold text-slate-100">Underwater-Chart (Drawdown-Verlauf)</h3>
-            <InfoTip
-              title="Underwater-Chart (Verlustphasen)"
-              body="Stellt grafisch dar, wann dein Portfolio „unter Wasser“ (unterhalb seines bisherigen Allzeithochs) war. Jedes Mal, wenn die rote Linie wieder 0 % berührt, wurde ein neues Allzeithoch erreicht."
-            />
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-bold text-slate-100">Underwater-Chart (Drawdown-Verlauf)</h3>
+              <InfoTip
+                title="Underwater-Chart (Verlustphasen)"
+                body="Stellt grafisch dar, wann dein Portfolio „unter Wasser“ (unterhalb seines bisherigen Allzeithochs) war. Jedes Mal, wenn die rote Linie wieder 0 % berührt, wurde ein neues Allzeithoch erreicht."
+              />
+            </div>
+            <p className="text-xs text-slate-400">
+              Zeigt jeden Rückgang vom bisherigen Allzeithoch und wie lange die Erholung dauerte.
+            </p>
           </div>
-          <p className="text-xs text-slate-400">
-            Zeigt jeden Rückgang vom bisherigen Allzeithoch und wie lange die Erholung dauerte.
-          </p>
+          <ChartZoomToolbar zoom={ddZoom} />
         </div>
         <div className="h-52 sm:h-60 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={r.underwaterSeries} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+            <AreaChart data={ddZoom.slicedData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
               <defs>
                 <linearGradient id="ddGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#f43f5e" stopOpacity={0.05} />
@@ -279,11 +291,12 @@ function RiskSection({
                 minTickGap={36}
               />
               <YAxis
-                domain={['auto', 0]}
+                domain={[ddZoom.yDomain[0], 0]}
+                allowDataOverflow
                 tick={{ fill: '#64748b', fontSize: 11 }}
                 tickLine={false}
                 axisLine={false}
-                tickFormatter={(v: number) => `${v}%`}
+                tickFormatter={(v: number) => `${Math.round(v)}%`}
               />
               <ReferenceLine y={0} stroke="#475569" />
               <Tooltip
@@ -303,6 +316,7 @@ function RiskSection({
             </AreaChart>
           </ResponsiveContainer>
         </div>
+        <ChartRangeSlider zoom={ddZoom} data={r.underwaterSeries} />
       </section>
 
       {/* Monthly & Yearly Returns Heatmap */}

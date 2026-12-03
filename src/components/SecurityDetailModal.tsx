@@ -19,6 +19,7 @@ import {
   formatShortDate,
 } from './Formatters';
 import { InfoTip } from './InfoTip';
+import { ChartRangeSlider, ChartZoomToolbar, useChartZoom } from './ChartZoomControls';
 
 interface SecurityDetailModalProps {
   holding: SecurityHolding | null;
@@ -138,6 +139,12 @@ export function SecurityDetailModal({
 
     return rows;
   }, [holding, secTxs]);
+
+  const secZoom = useChartZoom(chartData, {
+    resetKey: holding?.security.uuid ?? 'none',
+    valueKeys: ['close', 'buyPrice', 'sellPrice'],
+    allowLogScale: true,
+  });
 
   if (!holding) return null;
   const ccy = snapshot.baseCurrency;
@@ -259,11 +266,12 @@ export function SecurityDetailModal({
                       <span className="w-3 h-0.5 bg-amber-400" /> FIFO Ø
                     </span>
                   )}
+                  <ChartZoomToolbar zoom={secZoom} compact />
                 </div>
               </div>
               <div className="h-56 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: -6, bottom: 0 }}>
+                  <ComposedChart data={secZoom.slicedData} margin={{ top: 8, right: 8, left: -6, bottom: 0 }}>
                     <defs>
                       <linearGradient id="secPriceGrad" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.3} />
@@ -280,7 +288,9 @@ export function SecurityDetailModal({
                       minTickGap={36}
                     />
                     <YAxis
-                      domain={['auto', 'auto']}
+                      scale={secZoom.yScale}
+                      domain={secZoom.yDomain}
+                      allowDataOverflow
                       tick={{ fill: '#64748b', fontSize: 10 }}
                       tickLine={false}
                       axisLine={false}
@@ -338,6 +348,7 @@ export function SecurityDetailModal({
                   </ComposedChart>
                 </ResponsiveContainer>
               </div>
+              <ChartRangeSlider zoom={secZoom} data={chartData} />
             </section>
           ) : (
             <div className="rounded-2xl bg-slate-950/60 border border-slate-800 p-4 text-xs text-slate-500 text-center">

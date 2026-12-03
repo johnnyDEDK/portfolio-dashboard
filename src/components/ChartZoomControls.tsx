@@ -35,7 +35,7 @@ export interface ChartZoomState<T> {
  * Reusable zoom, pan, auto-Y-rescaling, and Linear/Log scale hook for all Recharts time-series graphs.
  * Solves outlier/split compression by dynamically recomputing Y bounds strictly on the visible slice.
  */
-export function useChartZoom<T extends Record<string, unknown>>(
+export function useChartZoom<T extends object>(
   data: T[],
   options: ChartZoomOptions<T>
 ): ChartZoomState<T> {
@@ -68,7 +68,7 @@ export function useChartZoom<T extends Record<string, unknown>>(
 
     for (const row of slicedData) {
       for (const k of valueKeys) {
-        const v = row[k];
+        const v = (row as Record<string, unknown>)[String(k)];
         if (typeof v === 'number' && Number.isFinite(v)) {
           if (v < min) min = v;
           if (v > max) max = v;

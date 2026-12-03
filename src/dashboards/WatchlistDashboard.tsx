@@ -86,6 +86,11 @@ import {
 } from '../domain/metricColor';
 import { formatCurrency, formatPercent, formatShortDate } from '../components/Formatters';
 import { InfoTip, type InfoTipContent } from '../components/InfoTip';
+import {
+  ChartRangeSlider,
+  ChartZoomToolbar,
+  useChartZoom,
+} from '../components/ChartZoomControls';
 import { KpiCard } from '../components/KpiCard';
 import { loadPref, savePref } from '../storage/db';
 
@@ -1692,6 +1697,13 @@ function SecurityResearchSheet({
   const arch = ev.archetype;
   const archId = arch.id;
 
+  const techChartZoom = useChartZoom(t.chartSeries, {
+    resetKey: ev.security.uuid,
+    valueKeys: ['close', 'sma50', 'sma200'],
+    allowLogScale: true,
+    minWindowPoints: 8,
+  });
+
   // Lock background scroll & support Escape to close ONLY for mobile modal sheet (never for desktop inline pane!)
   useEffect(() => {
     if (isDesktopPane) return;
@@ -1834,16 +1846,19 @@ function SecurityResearchSheet({
                     CIO-Triage · {arch.label}
                   </div>
                   <span
-                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border tabular-nums ${
+                    className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border tabular-nums ${
                       ev.dataConfidencePct >= 75
                         ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
                         : ev.dataConfidencePct >= 48
                         ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
                         : 'bg-slate-800 text-slate-400 border-slate-700'
                     }`}
-                    title="Vollständigkeit der quantitativen Datenbasis (Forward-Schätzungen, 5J-Historie, Forensik, Analysten, Charttechnik)"
                   >
-                    Daten-Konfidenz: {ev.dataConfidencePct} % ({ev.dataConfidenceLabel})
+                    <span>Daten-Konfidenz: {ev.dataConfidencePct} % ({ev.dataConfidenceLabel})</span>
+                    <InfoTip
+                      title="Daten-Konfidenz (Vollständigkeit)"
+                      body="Misst, wie vollständig die quantitative Datenbasis für diesen Titel ist: TTM-Fundamentaldaten, Forward-Schätzungen (FY+1), 5J-Umsatz-CAGR, Forensik-Kennzahlen (Net Debt/EBITDA, Cash-Conversion, Piotroski), Analystenkonsens und 200-Tage-Kurshistorie."
+                    />
                   </span>
                 </div>
                 <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
@@ -1871,7 +1886,13 @@ function SecurityResearchSheet({
                       </div>
                     </div>
                     <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
-                      <div className="text-[10px] text-slate-400">Fwd / TTM KGV</div>
+                      <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                        <span>Fwd / TTM KGV</span>
+                        <InfoTip
+                          title="Forward-KGV (FY+1) vs. TTM-KGV"
+                          body="Vergleicht das erwartete KGV für das nächste Geschäftsjahr (Analystenkonsens) mit dem rückwärtsgewandten 12M-KGV. Liegt das Forward-KGV deutlich unter dem TTM-KGV, erwarten Analysten starkes Gewinnwachstum; liegt es deutlich darüber (> +25 %), warnt das System vor einer Gewinn-Klippe."
+                        />
+                      </div>
                       <div className="text-xs font-bold text-slate-100 mt-0.5">
                         {f?.peForward != null ? `${fmtNum(f.peForward, 1)}x` : '–'}
                         <span className="text-slate-500 font-normal"> / </span>
@@ -1879,7 +1900,13 @@ function SecurityResearchSheet({
                       </div>
                     </div>
                     <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
-                      <div className="text-[10px] text-slate-400">Piotroski / 5J-CAGR</div>
+                      <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                        <span>Piotroski / 5J-CAGR</span>
+                        <InfoTip
+                          title="Piotroski F-Score & 5-Jahres-Umsatzwachstum"
+                          body="Der Piotroski F-Score (0–9) prüft 9 Bilanz-, Cashflow- und Profitabilitätstrends (≥ 7 stark, ≤ 2 Warnsignal). Daneben steht das durchschnittliche jährliche Umsatzwachstum der letzten 5 Jahre (5J-CAGR)."
+                        />
+                      </div>
                       <div className="text-xs font-bold text-slate-100 mt-0.5">
                         {f?.piotroskiFScore != null ? `${f.piotroskiFScore}/9` : '–'}
                         <span className="text-slate-500 font-normal"> · </span>
@@ -2072,7 +2099,13 @@ function SecurityResearchSheet({
               </div>
               <div className="grid grid-cols-2 gap-2.5 tabular-nums">
                 <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
-                  <div className="text-[10px] text-slate-400">Wochen-Korrelation</div>
+                  <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                    <span>Wochen-Korrelation</span>
+                    <InfoTip
+                      title="Wochen-Korrelation zum Depot"
+                      body="Misst den Gleichlauf wöchentlicher Log-Renditen zwischen diesem Titel und deinem bestehenden Gesamtdepot (−1 bis +1). Unter 0,40 wirkt der Titel als echter Diversifikator."
+                    />
+                  </div>
                   <div className="text-sm font-bold mt-0.5">
                     <ColoredVal
                       text={
@@ -2094,7 +2127,13 @@ function SecurityResearchSheet({
                   </div>
                 </div>
                 <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
-                  <div className="text-[10px] text-slate-400">Zielgröße (Risk-Parity)</div>
+                  <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                    <span>Zielgröße (Risk-Parity)</span>
+                    <InfoTip
+                      title="Volatilitäts-adjustierte Zielgröße"
+                      body="Berechnet nach dem Risk-Parity-Prinzip eine disziplinierte maximale Positionsgröße (schwankungsstarke Titel bekommen kleinere Gewichte) abzüglich deines bereits vorhandenen Direkt- und ETF-Exposures."
+                    />
+                  </div>
                   <div className="text-sm font-bold text-slate-100 mt-0.5">
                     ~{fit.recommendedWeightPct.toFixed(1)} %
                   </div>
@@ -2105,7 +2144,13 @@ function SecurityResearchSheet({
                 </div>
               </div>
               <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5 space-y-1">
-                <div className="text-[10px] text-slate-400">Gesamtes Depot-Exposure (Direkt + ETFs)</div>
+                <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                  <span>Gesamtes Depot-Exposure (Direkt + ETFs)</span>
+                  <InfoTip
+                    title="Durchleuchtetes Gesamt-Exposure"
+                    body="Addiert deine direkte Position mit dem indirekten Anteil dieses Unternehmens über alle deine gehaltenen ETFs (Look-Through-Analyse), damit du Klumpenrisiken sofort erkennst."
+                  />
+                </div>
                 <div className="text-xs font-semibold text-sky-300 tabular-nums">
                   {fit.totalExistingExposurePct >= 0.05
                     ? `${fit.totalExistingExposurePct.toFixed(2)} % (${formatCurrency(
@@ -2205,12 +2250,12 @@ function SecurityResearchSheet({
                 <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
                   Charttechnik (letzte 1,5 Jahre)
                   <InfoTip
-                    title="Gleitende Durchschnitte (SMA 50 & SMA 200)"
-                    body="Die SMA 50 (gelb) zeigt den mittelfristigen Trend, die SMA 200 (violett gestrichelt) den langfristigen Bullen-/Bärenmarkt-Filter. Kreuzt SMA 50 von unten über SMA 200 spricht man von einem Golden Cross (bullisch), umgekehrt von einem Death Cross."
+                    title="Gleitende Durchschnitte, Zoom & Log-Skala"
+                    body="Die SMA 50 (gelb) zeigt den mittelfristigen Trend, die SMA 200 (violett gestrichelt) den langfristigen Bullen-/Bärenmarkt-Filter. Nutze den Zeitachsen-Regler, Zoom +/− oder „Log“ bei starken Kursausschlägen/Splits — die Y-Achse skaliert automatisch neu auf den sichtbaren Ausschnitt."
                     tip="Rücksetzer an die SMA 50 oder SMA 200 in einem übergeordneten Aufwärtstrend bieten oft das beste Chance-Risiko-Verhältnis."
                   />
                 </span>
-                <div className="flex items-center gap-3 text-[11px] text-slate-400">
+                <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-400">
                   <span className="inline-flex items-center gap-1">
                     <span className="w-2.5 h-0.5 bg-sky-400" /> Kurs
                   </span>
@@ -2220,12 +2265,13 @@ function SecurityResearchSheet({
                   <span className="inline-flex items-center gap-1">
                     <span className="w-2.5 h-0.5 bg-violet-400" /> SMA 200
                   </span>
+                  <ChartZoomToolbar zoom={techChartZoom} compact />
                 </div>
               </div>
-              <div className="h-44 w-full">
+              <div className="h-48 sm:h-52 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart
-                    data={t.chartSeries}
+                    data={techChartZoom.slicedData}
                     margin={{ top: 6, right: 6, left: -10, bottom: 0 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
@@ -2238,7 +2284,9 @@ function SecurityResearchSheet({
                       minTickGap={34}
                     />
                     <YAxis
-                      domain={['auto', 'auto']}
+                      scale={techChartZoom.yScale}
+                      domain={techChartZoom.yDomain}
+                      allowDataOverflow
                       tick={{ fill: '#64748b', fontSize: 10 }}
                       tickLine={false}
                       axisLine={false}
@@ -2289,6 +2337,7 @@ function SecurityResearchSheet({
                   </ComposedChart>
                 </ResponsiveContainer>
               </div>
+              <ChartRangeSlider zoom={techChartZoom} data={t.chartSeries} />
             </div>
           )}
 

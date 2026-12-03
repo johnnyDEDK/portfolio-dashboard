@@ -516,11 +516,14 @@ export function NewsDashboard({ snapshot }: { snapshot: PortfolioSnapshot }) {
                 </div>
 
                 {/* Materiality Score Pill */}
-                <div
-                  className="shrink-0 text-right hidden sm:block"
-                  title="Materialitäts-Score (Katalysator × Primärquelle × Aktualität × σ-Bewegung × Depotgewicht)"
-                >
-                  <div className="text-[10px] text-slate-500">Relevanz</div>
+                <div className="shrink-0 text-right hidden sm:block">
+                  <div className="inline-flex items-center gap-1 text-[10px] text-slate-500">
+                    <span>Relevanz</span>
+                    <InfoTip
+                      title="Materialitäts-Score (10–100)"
+                      body="Gewichtet jede Meldung nach Katalysator-Typ (Earnings/Regulatorik > Marktnews), Quellenqualität (Primärwire vs. Standard), Aktualität, ungewöhnlicher Kursbewegung (σ) und deinem Depotgewicht."
+                    />
+                  </div>
                   <div className="text-xs font-bold tabular-nums text-indigo-300">
                     {story.materialityScore}
                   </div>

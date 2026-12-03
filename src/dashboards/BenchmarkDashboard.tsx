@@ -17,6 +17,11 @@ import { isLikelyEtfOrIndex, pickDefaultBenchmarkIds } from '../domain/benchmark
 import type { PortfolioSnapshot, TimeRangeKey } from '../domain/types';
 import { formatCurrency, formatPercent, formatShortDate } from '../components/Formatters';
 import { InfoTip } from '../components/InfoTip';
+import {
+  ChartRangeSlider,
+  ChartZoomToolbar,
+  useChartZoom,
+} from '../components/ChartZoomControls';
 import { TimeRangeSelector } from '../components/TimeRangeSelector';
 import { loadPref, savePref } from '../storage/db';
 
@@ -95,6 +100,12 @@ export function BenchmarkDashboard({
   const ccy = snapshot.baseCurrency;
   const allRows = [comparison.portfolio, ...comparison.benchmarks];
   const chartData = chartMode === 'ttwror' ? comparison.ttwrorSeries : comparison.wealthSeries;
+  const chartValueKeys = useMemo(() => allRows.map((r) => r.id), [allRows]);
+  const benchZoom = useChartZoom(chartData, {
+    resetKey: `${range}-${chartMode}-${chartValueKeys.join(',')}`,
+    valueKeys: chartValueKeys,
+    allowLogScale: chartMode === 'wealth',
+  });
 
   const barComparisonData = allRows.map((row) => ({
     name: row.name.length > 18 ? row.name.slice(0, 17) + '…' : row.name,
@@ -282,9 +293,12 @@ export function BenchmarkDashboard({
         )}
 
         {/* Main Multi-Line Chart */}
+        <div className="flex justify-end">
+          <ChartZoomToolbar zoom={benchZoom} />
+        </div>
         <div className="h-64 sm:h-80 w-full pt-1">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={chartData} margin={{ top: 8, right: 8, left: -2, bottom: 0 }}>
+            <LineChart data={benchZoom.slicedData} margin={{ top: 8, right: 8, left: -2, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
               <XAxis
                 dataKey="date"
@@ -295,7 +309,9 @@ export function BenchmarkDashboard({
                 minTickGap={36}
               />
               <YAxis
-                domain={['auto', 'auto']}
+                scale={benchZoom.yScale}
+                domain={benchZoom.yDomain}
+                allowDataOverflow
                 tick={{ fill: '#64748b', fontSize: 11 }}
                 tickLine={false}
                 axisLine={false}
@@ -355,6 +371,7 @@ export function BenchmarkDashboard({
             </LineChart>
           </ResponsiveContainer>
         </div>
+        <ChartRangeSlider zoom={benchZoom} data={chartData} />
       </section>
 
       {/* XIRR vs TTWROR Visual Bar Comparison */}

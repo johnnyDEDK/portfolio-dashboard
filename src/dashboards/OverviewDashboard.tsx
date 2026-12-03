@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Area,
   CartesianGrid,
@@ -13,6 +13,11 @@ import { TrendingDown, TrendingUp, Wallet, Percent, Activity, ShieldAlert } from
 import type { PortfolioSnapshot, TimeRangeKey } from '../domain/types';
 import { formatCurrency, formatPercent, formatShortDate } from '../components/Formatters';
 import { InfoTip } from '../components/InfoTip';
+import {
+  ChartRangeSlider,
+  ChartZoomToolbar,
+  useChartZoom,
+} from '../components/ChartZoomControls';
 import { KpiCard } from '../components/KpiCard';
 import { TimeRangeSelector } from '../components/TimeRangeSelector';
 
@@ -41,7 +46,12 @@ export function OverviewDashboard({
   privacyMode,
 }: OverviewDashboardProps) {
   const [chartMode, setChartMode] = useState<'wealth' | 'ttwror'>('wealth');
-  const perf = snapshot.getPerformance(range);
+  const perf = useMemo(() => snapshot.getPerformance(range), [snapshot, range]);
+  const mainZoom = useChartZoom(perf.timeSeries, {
+    resetKey: `${range}-${chartMode}`,
+    valueKeys: chartMode === 'wealth' ? ['totalValue', 'investedCapital'] : ['ttwrorPct'],
+    allowLogScale: chartMode === 'wealth',
+  });
   const ccy = snapshot.baseCurrency;
   const rangeLabel = RANGE_LABELS[range];
 
@@ -113,12 +123,15 @@ export function OverviewDashboard({
           </div>
         </div>
 
-        <TimeRangeSelector value={range} onChange={onRangeChange} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TimeRangeSelector value={range} onChange={onRangeChange} />
+          <ChartZoomToolbar zoom={mainZoom} />
+        </div>
 
         {/* Main Chart */}
         <div className="h-56 sm:h-72 w-full pt-1">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={perf.timeSeries} margin={{ top: 8, right: 8, left: -4, bottom: 0 }}>
+            <ComposedChart data={mainZoom.slicedData} margin={{ top: 8, right: 8, left: -4, bottom: 0 }}>
               <defs>
                 <linearGradient id="wealthGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#6366f1" stopOpacity={0.35} />
@@ -139,7 +152,9 @@ export function OverviewDashboard({
                 minTickGap={36}
               />
               <YAxis
-                domain={['auto', 'auto']}
+                scale={mainZoom.yScale}
+                domain={mainZoom.yDomain}
+                allowDataOverflow
                 tick={{ fill: '#64748b', fontSize: 10 }}
                 tickLine={false}
                 axisLine={false}
@@ -203,6 +218,7 @@ export function OverviewDashboard({
             </ComposedChart>
           </ResponsiveContainer>
         </div>
+        <ChartRangeSlider zoom={mainZoom} data={perf.timeSeries} />
       </section>
 
       {/* Core KPI Grid */}
