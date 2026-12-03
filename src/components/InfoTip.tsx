@@ -50,7 +50,7 @@ export function InfoTip({ title, body, formula, tip, className = '' }: InfoTipPr
       {open &&
         createPortal(
           <div
-            className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+            className="fixed inset-0 z-[60] bg-slate-950/75 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
             onClick={(e) => {
               e.stopPropagation();
               setOpen(false);

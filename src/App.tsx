@@ -17,6 +17,8 @@ import {
   Binoculars,
   Sparkles,
   Newspaper,
+  MoreHorizontal,
+  X,
 } from 'lucide-react';
 import { parsePortfolioBinary } from './parser/portfolioParser';
 import { buildPortfolioSnapshot } from './domain/engine';
@@ -60,11 +62,11 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: ty
   { id: 'holdings', label: 'Holdings', shortLabel: 'Depot', icon: Briefcase, mobileBottom: true },
   { id: 'watchlist', label: 'Research', shortLabel: 'Research', icon: Binoculars, mobileBottom: true },
   { id: 'news', label: 'News', shortLabel: 'News', icon: Newspaper, mobileBottom: true },
-  { id: 'benchmark', label: 'ETF-Vergleich', shortLabel: 'Vergl.', icon: GitCompareArrows, mobileBottom: true },
-  { id: 'analytics', label: 'Analyse', shortLabel: 'Analyse', icon: BarChart3, mobileBottom: true },
-  { id: 'allocation', label: 'Allokation', shortLabel: 'Allok.', icon: PieChart, mobileBottom: true },
-  { id: 'dividends', label: 'Dividenden', shortLabel: 'Divid.', icon: Coins, mobileBottom: true },
-  { id: 'custom', label: 'Dashboards', shortLabel: 'Custom', icon: LayoutGrid, mobileBottom: false },
+  { id: 'benchmark', label: 'ETF-Vergleich', shortLabel: 'Vergleich', icon: GitCompareArrows, mobileBottom: false },
+  { id: 'analytics', label: 'Analyse', shortLabel: 'Analyse', icon: BarChart3, mobileBottom: false },
+  { id: 'allocation', label: 'Allokation', shortLabel: 'Allokation', icon: PieChart, mobileBottom: false },
+  { id: 'dividends', label: 'Dividenden', shortLabel: 'Dividenden', icon: Coins, mobileBottom: false },
+  { id: 'custom', label: 'Dashboards', shortLabel: 'Dashboards', icon: LayoutGrid, mobileBottom: false },
 ];
 
 const LIVE_QUOTES_KEY = 'live_quotes_overlay_v1';
@@ -93,6 +95,7 @@ export function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [aiExportOpen, setAiExportOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [customDashboards, setCustomDashboards] = useState<CustomDashboardConfig[]>(
     DEFAULT_CUSTOM_DASHBOARDS
   );
@@ -349,12 +352,12 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setAiExportOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 text-xs font-semibold transition-colors"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 text-xs font-semibold transition-colors"
                 title="Alle berechneten Dashboard-Daten für LLM / AI-Agent exportieren (.md / .json)"
                 aria-label="AI / LLM Export öffnen"
               >
                 <Sparkles className="w-4 h-4" />
-                <span className="hidden sm:inline">AI Export</span>
+                <span>AI Export</span>
               </button>
             )}
             {snapshot && (
@@ -362,7 +365,7 @@ export function App() {
                 type="button"
                 onClick={() => void handleUpdateLiveQuotes()}
                 disabled={updatingQuotes}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-60 ${
+                className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] px-2.5 py-2 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-60 ${
                   quoteOverlay
                     ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
                     : 'bg-slate-900 border-slate-800 text-emerald-400 hover:bg-slate-800'
@@ -387,7 +390,7 @@ export function App() {
                 type="button"
                 onClick={() => void handleDropboxRefresh()}
                 disabled={syncing}
-                className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-sky-400 hover:bg-slate-800 disabled:opacity-50"
+                className="hidden sm:inline-flex items-center justify-center min-h-[40px] min-w-[40px] p-2 rounded-xl bg-slate-900 border border-slate-800 text-sky-400 hover:bg-slate-800 disabled:opacity-50"
                 title="Aus Dropbox aktualisieren"
                 aria-label="Aus Dropbox aktualisieren"
               >
@@ -397,7 +400,7 @@ export function App() {
             <button
               type="button"
               onClick={handleTogglePrivacy}
-              className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"
+              className="inline-flex items-center justify-center min-h-[40px] min-w-[40px] p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"
               title={privacyMode ? 'Beträge anzeigen' : 'Beträge verbergen (Privacy Mode)'}
               aria-label="Privacy Mode umschalten"
             >
@@ -405,21 +408,8 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('custom')}
-              className={`md:hidden p-2 rounded-xl border transition-colors ${
-                activeTab === 'custom'
-                  ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-300'
-                  : 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800'
-              }`}
-              title="Eigene Dashboards"
-              aria-label="Eigene Dashboards"
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
               onClick={() => setImportOpen(true)}
-              className="md:hidden p-2 rounded-xl bg-slate-900 border border-slate-800 text-indigo-400 hover:bg-slate-800"
+              className="md:hidden inline-flex items-center justify-center min-h-[40px] min-w-[40px] p-2 rounded-xl bg-slate-900 border border-slate-800 text-indigo-400 hover:bg-slate-800"
               title="Datei / Dropbox wählen"
               aria-label="Datei oder Dropbox wählen"
             >
@@ -582,35 +572,146 @@ export function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800/90 px-0.5 pt-1 pb-safe">
-        <div className="grid grid-cols-8 gap-0.5">
+      {/* Mobile Bottom Navigation Bar (5 Ergonomic Primary Slots: Start, Depot, Research, News, Mehr) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800/90 px-1.5 pt-1.5 pb-safe">
+        <div className="grid grid-cols-5 gap-1">
           {NAV_ITEMS.filter((item) => item.mobileBottom).map((item) => {
             const Icon = item.icon;
-            const active = activeTab === item.id;
+            const active = activeTab === item.id && !moreMenuOpen;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setActiveTab(item.id);
+                }}
+                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] py-1.5 rounded-xl transition-colors ${
                   active
-                    ? 'text-indigo-400 bg-indigo-500/10'
-                    : 'text-slate-500 hover:text-slate-300'
+                    ? 'text-indigo-400 bg-indigo-500/12'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 {active && (
-                  <span className="absolute top-0.5 w-5 h-0.5 rounded-full bg-indigo-400" />
+                  <span className="absolute top-0.5 w-6 h-0.5 rounded-full bg-indigo-400" />
                 )}
                 <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-semibold leading-tight truncate max-w-full">
+                <span className="text-[11px] font-semibold leading-tight">
                   {item.shortLabel}
                 </span>
               </button>
             );
           })}
+          {(() => {
+            const isSecondaryActive = NAV_ITEMS.some(
+              (it) => !it.mobileBottom && it.id === activeTab
+            );
+            const active = moreMenuOpen || isSecondaryActive;
+            return (
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[48px] py-1.5 rounded-xl transition-colors ${
+                  active
+                    ? 'text-indigo-400 bg-indigo-500/12'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+                aria-expanded={moreMenuOpen}
+                aria-label="Weitere Bereiche & Aktionen"
+              >
+                {active && (
+                  <span className="absolute top-0.5 w-6 h-0.5 rounded-full bg-indigo-400" />
+                )}
+                <MoreHorizontal className="w-5 h-5" />
+                <span className="text-[11px] font-semibold leading-tight">Mehr</span>
+              </button>
+            );
+          })()}
         </div>
       </nav>
+
+      {/* Mobile "Mehr" Slide-Up Sheet (Secondary Tabs + Utilities) */}
+      {moreMenuOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end"
+          onClick={() => setMoreMenuOpen(false)}
+        >
+          <div
+            className="w-full rounded-t-3xl bg-slate-900 border-t border-slate-700/80 p-4 pb-8 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-white">Weitere Bereiche</h3>
+                <p className="text-[11px] text-slate-400">Analysen, Allokation &amp; Werkzeuge</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen(false)}
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-slate-800 text-slate-300"
+                aria-label="Menü schließen"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {NAV_ITEMS.filter((item) => !item.mobileBottom).map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMoreMenuOpen(false);
+                    }}
+                    className={`flex items-center gap-2.5 min-h-[52px] px-3.5 py-2.5 rounded-2xl border text-left transition-colors ${
+                      isActive
+                        ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-200'
+                        : 'bg-slate-950/70 border-slate-800 text-slate-200 hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-indigo-400' : 'text-slate-400'}`} />
+                    <span className="text-xs font-semibold">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-2 border-t border-slate-800 grid grid-cols-2 gap-2">
+              {snapshot && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setAiExportOpen(true);
+                  }}
+                  className="flex items-center justify-center gap-2 min-h-[46px] px-3 py-2 rounded-2xl bg-indigo-500/15 border border-indigo-500/35 text-xs font-semibold text-indigo-200"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>AI / LLM Export</span>
+                </button>
+              )}
+              {meta?.source === 'dropbox' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void handleDropboxRefresh();
+                  }}
+                  disabled={syncing}
+                  className="flex items-center justify-center gap-2 min-h-[46px] px-3 py-2 rounded-2xl bg-sky-500/12 border border-sky-500/30 text-xs font-semibold text-sky-200 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+                  <span>Dropbox Sync</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Import / Dropbox Modal */}
       <ImportModal

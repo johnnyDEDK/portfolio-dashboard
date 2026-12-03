@@ -16,6 +16,7 @@ import {
   CalendarClock,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Loader2,
   Receipt,
@@ -27,6 +28,7 @@ import {
   Target,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import type { PortfolioSnapshot } from '../domain/types';
 import type { SecurityFundamentals } from '../domain/fundamentalsMapper';
@@ -250,6 +252,7 @@ export function WatchlistDashboard({
   const [searchQuery, setSearchQuery] = useState('');
 
   const [expandedUuid, setExpandedUuid] = useState<string | null>(initialFocusUuid);
+  const [cioExpanded, setCioExpanded] = useState(false);
   const autoFetchedModesRef = useRef<Set<ResearchMode>>(new Set());
 
   // Sync deep-link focus when navigating from Holdings -> Research
@@ -685,25 +688,57 @@ export function WatchlistDashboard({
             />
           </div>
 
-          {/* 2. Institutional CIO Portfolio Diagnostics & Action Alerts */}
-          <section className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-3.5 sm:p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                  CIO Portfolio-Diagnose &amp; Aktienbuch-Qualität
-                </h3>
-                <InfoTip
-                  title="Was institutionelle Portfoliomanager täglich prüfen"
-                  body="Aggregiert dein gesamtes Aktienbuch wie einen eigenen Fonds: Harmonisches Portfolio-KGV (vermeidet Verzerrung durch teure Ausreißer), kapitalgewichtete Kapitalrendite (ROIC), Umsatzdynamik, Trend-Breite (wie viele Titel unter SMA 200 liegen) sowie konkrete steueradjustierte Handlungssignale."
-                />
+          {/* 2. Collapsible Institutional CIO Portfolio Diagnostics & Tax-Loss Brief */}
+          <section className="rounded-2xl bg-slate-900/90 border border-slate-800/90 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setCioExpanded((v) => !v)}
+              className="w-full px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-800/40 transition-colors"
+              aria-expanded={cioExpanded}
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                    CIO Diagnose &amp; Steuer-Optimierung
+                  </h3>
+                  {pfSummary.taxOptimization.totalPotentialTaxShieldEur >= 40 && (
+                    <span className="text-[10px] font-semibold text-emerald-300 bg-emerald-500/12 border border-emerald-500/30 px-2 py-0.5 rounded-full tabular-nums">
+                      Steuervorteil ~{formatCurrency(pfSummary.taxOptimization.totalPotentialTaxShieldEur, ccy, privacyMode, { decimals: 0 })}
+                    </span>
+                  )}
+                </div>
+                {!cioExpanded && (
+                  <p className="text-[11px] text-slate-400 truncate tabular-nums">
+                    Aktien-KGV {pfSummary.weightedStockPe != null ? `${fmtNum(pfSummary.weightedStockPe, 1)}x` : '–'} · ROIC{' '}
+                    {pfSummary.weightedStockRoicPct != null ? fmtNum(pfSummary.weightedStockRoicPct, 1, ' %') : '–'} · Unter SMA 200:{' '}
+                    {pfSummary.downtrendCount}/{pfSummary.totalHoldingsCount}
+                    {pfSummary.cioInsights.length > 0 ? ` · ${pfSummary.cioInsights.length} Hinweise` : ''}
+                  </p>
+                )}
               </div>
-              {pfSummary.addCandidates.length > 0 && (
-                <span className="text-[11px] font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-0.5 rounded-full">
-                  {pfSummary.addCandidates.length} Nachkauf-Kandidaten im Depot
-                </span>
-              )}
-            </div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 shrink-0">
+                <span className="hidden sm:inline">{cioExpanded ? 'Einklappen' : 'Details'}</span>
+                {cioExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </span>
+            </button>
+
+            {cioExpanded && (
+              <div className="px-3.5 sm:px-4 pb-4 pt-1 border-t border-slate-800/80 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                    <span>Aktienbuch-Qualität &amp; Verlusttöpfe</span>
+                    <InfoTip
+                      title="Was institutionelle Portfoliomanager täglich prüfen"
+                      body="Aggregiert dein gesamtes Aktienbuch wie einen eigenen Fonds: Harmonisches Portfolio-KGV (vermeidet Verzerrung durch teure Ausreißer), kapitalgewichtete Kapitalrendite (ROIC), Umsatzdynamik, Trend-Breite (wie viele Titel unter SMA 200 liegen) sowie konkrete steueradjustierte Handlungssignale."
+                    />
+                  </div>
+                  {pfSummary.addCandidates.length > 0 && (
+                    <span className="text-[11px] font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-0.5 rounded-full">
+                      {pfSummary.addCandidates.length} Nachkauf-Kandidaten im Depot
+                    </span>
+                  )}
+                </div>
 
             {/* Aggregate Stock Book Valuation / Quality / Breadth Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs tabular-nums">
@@ -936,6 +971,8 @@ export function WatchlistDashboard({
                 })}
               </div>
             )}
+              </div>
+            )}
           </section>
 
           {/* 3. Search + Portfolio Filter & Sort Controls */}
@@ -1042,10 +1079,7 @@ export function WatchlistDashboard({
                   holdingEval={ev}
                   ccy={ccy}
                   privacyMode={privacyMode}
-                  expanded={expandedUuid === ev.security.uuid}
-                  onToggle={() =>
-                    setExpandedUuid((prev) => (prev === ev.security.uuid ? null : ev.security.uuid))
-                  }
+                  onOpen={() => setExpandedUuid(ev.security.uuid)}
                 />
               ))
             )}
@@ -1190,16 +1224,41 @@ export function WatchlistDashboard({
                   ev={ev}
                   ccy={ccy}
                   privacyMode={privacyMode}
-                  expanded={expandedUuid === ev.security.uuid}
-                  onToggle={() =>
-                    setExpandedUuid((prev) => (prev === ev.security.uuid ? null : ev.security.uuid))
-                  }
+                  onOpen={() => setExpandedUuid(ev.security.uuid)}
                 />
               ))
             )}
           </div>
         </>
       )}
+
+      {/* Responsive Detail Sheet / Drawer (replaces inline accordion explosion, preserves scroll position) */}
+      {(() => {
+        if (!expandedUuid) return null;
+        const pfMatch =
+          researchMode === 'portfolio'
+            ? portfolioResearch.evaluations.find((e) => e.security.uuid === expandedUuid)
+            : undefined;
+        const wlMatch =
+          !pfMatch
+            ? watchlistEvaluations.find((e) => e.security.uuid === expandedUuid) ??
+              portfolioResearch.evaluations.find((e) => e.security.uuid === expandedUuid)
+            : undefined;
+        const selectedEv = pfMatch ?? wlMatch;
+        if (!selectedEv) return null;
+        const holdingMatch =
+          pfMatch ??
+          portfolioResearch.evaluations.find((e) => e.security.uuid === expandedUuid);
+        return (
+          <SecurityResearchSheet
+            ev={selectedEv}
+            holdingEval={holdingMatch}
+            ccy={ccy}
+            privacyMode={privacyMode}
+            onClose={() => setExpandedUuid(null)}
+          />
+        );
+      })()}
     </div>
   );
 }
@@ -1219,15 +1278,13 @@ function WatchlistCard({
   holdingEval,
   ccy,
   privacyMode,
-  expanded,
-  onToggle,
+  onOpen,
 }: {
   ev: WatchlistEvaluation;
   holdingEval?: HoldingResearchEvaluation;
   ccy: string;
   privacyMode: boolean;
-  expanded: boolean;
-  onToggle: () => void;
+  onOpen: () => void;
 }) {
   const tierStyle = TIER_STYLES[ev.recommendation];
   const actionStyle = holdingEval ? HOLDING_ACTION_STYLES[holdingEval.holdingAction] : null;
@@ -1238,25 +1295,58 @@ function WatchlistCard({
   const arch = ev.archetype;
   const archId = arch.id;
 
+  // Strict badge budget: show at most ONE high-priority secondary alert pill on the list row
+  const priorityAlert: { label: string; cls: string } | null =
+    ev.daysToEarnings != null && ev.daysToEarnings >= 0 && ev.daysToEarnings <= 14
+      ? {
+          label: `Earnings in ${ev.daysToEarnings}T`,
+          cls: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+        }
+      : holdingEval && tax && tax.taxLossCreditEur >= 50
+      ? {
+          label: `Verlusttopf +${formatCurrency(tax.taxLossCreditEur, ccy, privacyMode, {
+            compact: true,
+            decimals: 0,
+          })}`,
+          cls: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30',
+        }
+      : holdingEval && tax && tax.taxFreeTrimValueEur >= 500 && tax.taxSavingsViaLossPotEur >= 50
+      ? {
+          label: `Steuerfrei trimmbar`,
+          cls: 'bg-teal-500/10 text-teal-300 border-teal-500/30',
+        }
+      : holdingEval && tax && tax.reinvestmentHurdlePct >= 5
+      ? {
+          label: `Steuer-Hürde +${tax.reinvestmentHurdlePct.toFixed(1)} %`,
+          cls: 'bg-amber-500/10 text-amber-300 border-amber-500/25',
+        }
+      : !holdingEval && fit.totalExistingExposurePct >= 0.1
+      ? {
+          label: `Im Depot: ${fit.totalExistingExposurePct.toFixed(1)} %${
+            fit.alreadyOwnedDirectPct < 0.05 && fit.alreadyOwnedIndirectEtfPct >= 0.1 ? ' (ETFs)' : ''
+          }`,
+          cls: 'bg-sky-500/10 text-sky-300 border-sky-500/25',
+        }
+      : null;
+
   return (
-    <article className="rounded-2xl bg-slate-900/90 border border-slate-800/90 overflow-hidden transition-colors hover:border-slate-700">
-      {/* Clickable Summary Header */}
+    <article className="rounded-2xl bg-slate-900/90 border border-slate-800/90 overflow-hidden transition-colors hover:border-slate-700 active:bg-slate-800/60">
       <div
         role="button"
         tabIndex={0}
-        onClick={onToggle}
+        onClick={onOpen}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            onToggle();
+            onOpen();
           }
         }}
-        className="w-full p-3.5 sm:p-4 text-left space-y-3 cursor-pointer"
+        className="w-full p-3 sm:p-3.5 text-left space-y-2.5 cursor-pointer"
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-sm sm:text-base font-bold text-white truncate max-w-full">
+              <span className="text-sm font-bold text-white truncate max-w-full">
                 {ev.security.name}
               </span>
               <span
@@ -1274,99 +1364,41 @@ function WatchlistCard({
               >
                 {arch.shortLabel}
               </span>
-              {holdingEval && (
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-200 border border-slate-700/80 tabular-nums shrink-0">
-                  {holdingEval.portfolioWeightPct.toFixed(1)} % ·{' '}
-                  {formatCurrency(holdingEval.holding.marketValue, ccy, privacyMode, {
-                    compact: true,
-                  })}
-                </span>
-              )}
-              {holdingEval && tax && tax.reinvestmentHurdlePct >= 5 && (
-                <span
-                  className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/25 tabular-nums shrink-0"
-                  title={`Steuer bei Vollverkauf ~${Math.round(tax.estimatedTaxOnFullSaleEur)} € · Reinvestitions-Hürde +${tax.reinvestmentHurdlePct.toFixed(1)} %`}
-                >
-                  Steuer-Hürde +{tax.reinvestmentHurdlePct.toFixed(1)} %
-                </span>
-              )}
-              {holdingEval && tax && tax.taxFreeTrimValueEur >= 500 && tax.taxSavingsViaLossPotEur >= 50 && (
-                <span
-                  className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-300 border border-teal-500/30 tabular-nums shrink-0"
-                  title={`Durch Verrechnung mit deinem Verlusttopf bis zu ${Math.round(tax.taxFreeTrimValueEur)} € steuerfrei trimmbar`}
-                >
-                  Steuerfrei trimmbar:{' '}
-                  {formatCurrency(tax.taxFreeTrimValueEur, ccy, privacyMode, {
-                    compact: true,
-                    decimals: 0,
-                  })}
-                </span>
-              )}
-              {holdingEval && tax && tax.taxLossCreditEur >= 50 && (
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 tabular-nums shrink-0">
-                  Verlusttopf +
-                  {formatCurrency(tax.taxLossCreditEur, ccy, privacyMode, {
-                    compact: true,
-                    decimals: 0,
-                  })}
-                </span>
-              )}
-              {ev.daysToEarnings != null && ev.daysToEarnings >= 0 && ev.daysToEarnings <= 14 && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35 shrink-0">
-                  <AlertTriangle className="w-3 h-3" />
-                  Earnings in {ev.daysToEarnings}T
-                </span>
-              )}
-              {!holdingEval && fit.totalExistingExposurePct >= 0.1 && (
-                <span
-                  className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-300 border border-sky-500/25 shrink-0"
-                  title={
-                    fit.indirectSources.length > 0
-                      ? `Indirekt über ETFs: ${fit.indirectSources.join(', ')}`
-                      : 'Direkt im Depot enthalten'
-                  }
-                >
-                  Im Depot: {fit.totalExistingExposurePct.toFixed(1)} %
-                  {fit.alreadyOwnedDirectPct < 0.05 && fit.alreadyOwnedIndirectEtfPct >= 0.1
-                    ? ' (ETFs)'
-                    : ''}
-                </span>
-              )}
             </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
+
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
               <span className="font-mono text-slate-300">
                 {f?.symbol || ev.security.tickerSymbol || ev.security.isin || '–'}
               </span>
               {holdingEval && (
                 <>
                   <span>·</span>
+                  <span className="tabular-nums text-slate-300">
+                    {holdingEval.portfolioWeightPct.toFixed(1)} %
+                  </span>
+                  <span>·</span>
                   <span
                     className={`font-semibold tabular-nums ${
                       holdingEval.holding.unrealizedGain >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
-                    Buch-G/V {formatPercent(holdingEval.holding.unrealizedGainPct)}
+                    {formatPercent(holdingEval.holding.unrealizedGainPct)}
                   </span>
                 </>
               )}
-              {f?.industry && (
-                <>
-                  <span>·</span>
-                  <span className="truncate">{f.industry}</span>
-                </>
-              )}
-              {t.asOfDate && (
-                <>
-                  <span>·</span>
-                  <span>Kurs {formatShortDate(t.asOfDate)}</span>
-                </>
+              {priorityAlert && (
+                <span
+                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border tabular-nums ${priorityAlert.cls}`}
+                >
+                  {priorityAlert.label}
+                </span>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <div className="text-right">
-              <div className="text-sm font-bold text-slate-100 tabular-nums">
+              <div className="text-xs sm:text-sm font-bold text-slate-100 tabular-nums">
                 {t.currentPrice > 0 ? formatCurrency(t.currentPrice, ev.security.currencyCode, false) : '–'}
               </div>
               {t.dayChangePct != null && (
@@ -1380,56 +1412,34 @@ function WatchlistCard({
               )}
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
-              <div
-                className={`w-12 h-12 rounded-2xl border flex flex-col items-center justify-center shrink-0 ${
-                  actionStyle ? actionStyle.ring : tierStyle.ring
-                }`}
-                title="6-Säulen Gesamt-Score (0–100)"
-              >
-                <span className="text-base font-black leading-none tabular-nums">
-                  {ev.compositeScore}
-                </span>
-                <span className="text-[9px] opacity-75 font-semibold mt-0.5">/ 100</span>
-              </div>
-              <InfoTip
-                title="6-Säulen Gesamt-Score (0–100)"
-                body="Gewichteter Gesamt-Score aus Bewertung (25 %), Qualität & Moat (20 %), Technik & Timing (20 %), Wachstum (15 %), Analystenkonsens (10 %) und Risiko/Depot-Fit (10 %)."
-                tip="≥ 78: Starker Kauf · 65–77: Kauf · 50–64: Beobachten · 38–49: Vorsicht · < 38: Meiden. Bei Depot-Positionen wird zusätzlich deine individuelle deutsche Steuerlast berücksichtigt."
-              />
+            <div
+              className={`w-11 h-11 rounded-2xl border flex flex-col items-center justify-center shrink-0 ${
+                actionStyle ? actionStyle.ring : tierStyle.ring
+              }`}
+              title="6-Säulen Gesamt-Score (0–100)"
+            >
+              <span className="text-sm font-black leading-none tabular-nums">
+                {ev.compositeScore}
+              </span>
+              <span className="text-[9px] opacity-75 font-semibold mt-0.5">/ 100</span>
             </div>
 
-            {expanded ? (
-              <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
-            ) : (
-              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
-            )}
+            <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
           </div>
         </div>
 
         {/* Compact 4-Metric Preview Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
             {archId === 'FINANCIAL' ? (
               <>
-                <div className="flex items-center gap-1 text-slate-400">
-                  <span>KBV / ROE</span>
-                  <InfoTip
-                    title="KBV relativ zum ROE (Finanzwerte)"
-                    body="Bei Banken & Versicherern ist das Verhältnis von Kurs-Buchwert (KBV) zur Eigenkapitalrendite (ROE) der zentrale Bewertungsanker — klassisches EV/EBITDA oder Debt/Equity sind hier nicht anwendbar."
-                    tip={
-                      ev.financialPbToJustified
-                        ? `Gerechtfertigtes KBV laut ROE: ~${ev.financialPbToJustified.justifiedPb.toFixed(1)}x.`
-                        : undefined
-                    }
-                  />
-                </div>
+                <div className="text-[10px] text-slate-400">KBV / ROE</div>
                 <div className="font-semibold tabular-nums mt-0.5">
                   <ColoredVal
                     text={f?.pbRatio != null ? `${fmtNum(f.pbRatio, 2)}x` : '–'}
                     score={scorePb(f?.pbRatio, archId, f?.roePct)}
                   />
-                  <span className="text-slate-500 font-normal"> · ROE </span>
+                  <span className="text-slate-500 font-normal"> · </span>
                   <ColoredVal
                     text={f?.roePct != null ? `${fmtNum(f.roePct, 1)}%` : '–'}
                     score={scoreRoe(f?.roePct, archId)}
@@ -1438,13 +1448,7 @@ function WatchlistCard({
               </>
             ) : archId === 'HIGH_GROWTH_TECH' ? (
               <>
-                <div className="flex items-center gap-1 text-slate-400">
-                  <span>KUV / Rule of 40</span>
-                  <InfoTip
-                    title="KUV-zu-Wachstum & Rule of 40"
-                    body="Bei High-Growth-/SaaS-Titeln ist das Kurs-Umsatz-Verhältnis im Vergleich zum Umsatzwachstum sowie die Rule of 40 (Umsatzwachstum % + FCF-Marge %) aussagekräftiger als das TTM-KGV."
-                  />
-                </div>
+                <div className="text-[10px] text-slate-400">KUV / Rule of 40</div>
                 <div className="font-semibold tabular-nums mt-0.5">
                   <ColoredVal
                     text={f?.psRatio != null ? `${fmtNum(f.psRatio, 1)}x` : '–'}
@@ -1460,7 +1464,7 @@ function WatchlistCard({
                     </>
                   ) : f?.revenueGrowthYoYPct != null ? (
                     <>
-                      <span className="text-slate-500 font-normal"> · YoY </span>
+                      <span className="text-slate-500 font-normal"> · </span>
                       <ColoredVal
                         text={formatPercent(f.revenueGrowthYoYPct)}
                         score={scoreRevenueGrowth(f.revenueGrowthYoYPct, archId)}
@@ -1471,20 +1475,8 @@ function WatchlistCard({
               </>
             ) : archId === 'CYCLICAL' || archId === 'REIT_UTILITY' ? (
               <>
-                <div className="flex items-center gap-1 text-slate-400">
-                  <span>{archId === 'REIT_UTILITY' ? 'EV/EBITDA / Div.' : 'EV/EBITDA / KBV'}</span>
-                  <InfoTip
-                    title={
-                      archId === 'REIT_UTILITY'
-                        ? 'EV/EBITDA & Dividende (Versorger/REIT)'
-                        : 'EV/EBITDA & KBV (Zykliker)'
-                    }
-                    body={
-                      archId === 'REIT_UTILITY'
-                        ? 'Für kapitalintensive Versorger & REITs sind EV/EBITDA und Ausschüttungsrendite deutlich verlässlicher als TTM-KGV oder PEG.'
-                        : 'Bei Zyklikern kann ein sehr niedriges TTM-KGV eine Zyklus-Spitzen-Falle sein — EV/EBITDA und KBV bieten den stabileren Bewertungsanker.'
-                    }
-                  />
+                <div className="text-[10px] text-slate-400">
+                  {archId === 'REIT_UTILITY' ? 'EV/EBITDA / Div.' : 'EV/EBITDA / KBV'}
                 </div>
                 <div className="font-semibold tabular-nums mt-0.5">
                   <ColoredVal
@@ -1493,7 +1485,7 @@ function WatchlistCard({
                   />
                   {archId === 'REIT_UTILITY' ? (
                     <>
-                      <span className="text-slate-500 font-normal"> · Div </span>
+                      <span className="text-slate-500 font-normal"> · </span>
                       <ColoredVal
                         text={f?.dividendYieldPct != null ? `${fmtNum(f.dividendYieldPct, 1)}%` : '–'}
                         score={scoreDividendYield(f?.dividendYieldPct, archId)}
@@ -1501,7 +1493,7 @@ function WatchlistCard({
                     </>
                   ) : (
                     <>
-                      <span className="text-slate-500 font-normal"> · KBV </span>
+                      <span className="text-slate-500 font-normal"> · </span>
                       <ColoredVal
                         text={f?.pbRatio != null ? `${fmtNum(f.pbRatio, 1)}x` : '–'}
                         score={scorePb(f?.pbRatio, archId)}
@@ -1512,13 +1504,7 @@ function WatchlistCard({
               </>
             ) : (
               <>
-                <div className="flex items-center gap-1 text-slate-400">
-                  <span>KGV / PEG</span>
-                  <InfoTip
-                    title="KGV & PEG-Ratio (GARP)"
-                    body="KGV (TTM) zeigt das Verhältnis von Kurs zu Jahresgewinn. PEG setzt das KGV ins Verhältnis zum Gewinnwachstum (< 1,0 günstig, 1,0–1,8 fair)."
-                  />
-                </div>
+                <div className="text-[10px] text-slate-400">KGV / PEG</div>
                 <div className="font-semibold tabular-nums mt-0.5">
                   <ColoredVal
                     text={f?.peTtm != null ? `${fmtNum(f.peTtm, 1)}x` : '–'}
@@ -1526,7 +1512,7 @@ function WatchlistCard({
                   />
                   {f?.pegRatio != null && f.pegRatio > 0 && isMetricApplicable(archId, 'pegRatio') ? (
                     <>
-                      <span className="text-slate-500 font-normal"> · PEG </span>
+                      <span className="text-slate-500 font-normal"> · </span>
                       <ColoredVal text={fmtNum(f.pegRatio, 2)} score={scorePeg(f.pegRatio, archId)} />
                     </>
                   ) : f?.fcfYieldPct != null && isMetricApplicable(archId, 'fcfYieldPct') ? (
@@ -1544,20 +1530,13 @@ function WatchlistCard({
           </div>
 
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
-            <div className="flex items-center gap-1 text-slate-400">
-              <span>SMA 200 / RSI-14</span>
-              <InfoTip
-                title="200-Tage-Linie & Wilder RSI-14"
-                body="Prozentualer Abstand des aktuellen Kurses zur 200-Tage-Durchschnittslinie (positiv = langfristiger Aufwärtstrend) plus 14-Tage-RSI (< 30 überverkauft, > 70 überkauft)."
-                tip="Attraktive Einstiegszonen liegen oft leicht über der SMA 200 bei RSI 32–52."
-              />
-            </div>
+            <div className="text-[10px] text-slate-400">SMA 200 / RSI</div>
             <div className="font-semibold tabular-nums mt-0.5">
               <ColoredVal
                 text={t.distSma200Pct != null ? formatPercent(t.distSma200Pct) : '–'}
                 score={scoreSmaDist(t.distSma200Pct, 200)}
               />
-              <span className="text-slate-500 font-normal"> · RSI </span>
+              <span className="text-slate-500 font-normal"> · </span>
               <ColoredVal
                 text={t.rsi14 != null ? t.rsi14.toFixed(0) : '–'}
                 score={scoreRsi14(t.rsi14)}
@@ -1566,13 +1545,7 @@ function WatchlistCard({
           </div>
 
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
-            <div className="flex items-center gap-1 text-slate-400">
-              <span>Momentum 12M</span>
-              <InfoTip
-                title="12-Monats-Momentum & 52W-Abstand"
-                body="Kursrendite der letzten 12 Monate sowie der aktuelle prozentuale Abstand zum 52-Wochen-Hoch (in Klammern)."
-              />
-            </div>
+            <div className="text-[10px] text-slate-400">Momentum 12M</div>
             <div className="font-semibold tabular-nums mt-0.5">
               <ColoredVal
                 text={t.ret12MPct != null ? formatPercent(t.ret12MPct) : '–'}
@@ -1586,21 +1559,15 @@ function WatchlistCard({
                     score={scoreDrawdown(t.drawdownFrom52wHighPct)}
                     className="font-normal"
                   />
-                  <span className="text-slate-500 font-normal"> v. 52W)</span>
+                  <span className="text-slate-500 font-normal">)</span>
                 </>
               )}
             </div>
           </div>
 
           <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5">
-            <div className="flex items-center gap-1 text-slate-400">
-              <span>Analysten-Ziel</span>
-              <InfoTip
-                title="Wall-Street-Konsens (12M)"
-                body="Implizites Auf- bzw. Abwärtspotenzial zum durchschnittlichen 12-Monats-Kursziel der Analysten sowie das Konsens-Rating (Strong Buy bis Strong Sell)."
-              />
-            </div>
-            <div className="font-semibold tabular-nums mt-0.5">
+            <div className="text-[10px] text-slate-400">Analysten 12M</div>
+            <div className="font-semibold tabular-nums mt-0.5 truncate">
               {f?.targetUpsidePct != null ? (
                 <>
                   <ColoredVal
@@ -1620,16 +1587,180 @@ function WatchlistCard({
             </div>
           </div>
         </div>
-
-        {/* 1-Line CIO Executive Summary */}
-        <p className="text-xs text-slate-300 leading-relaxed">{ev.executiveSummary}</p>
       </div>
+    </article>
+  );
+}
 
-      {/* Expanded Institutional Equity Research Dossier */}
-      {expanded && (
-        <div className="px-3.5 sm:px-4 pb-4 pt-3 border-t border-slate-800/80 bg-slate-950/45 space-y-4">
-          {/* 0. Portfolio Holder German Tax & Position Management Panel */}
-          {holdingEval && tax && (
+type SheetTab = 'overview' | 'fundamental' | 'taxFit' | 'thesis';
+
+function SecurityResearchSheet({
+  ev,
+  holdingEval,
+  ccy,
+  privacyMode,
+  onClose,
+}: {
+  ev: WatchlistEvaluation;
+  holdingEval?: HoldingResearchEvaluation;
+  ccy: string;
+  privacyMode: boolean;
+  onClose: () => void;
+}) {
+  const [sheetTab, setSheetTab] = useState<SheetTab>('overview');
+  const tierStyle = TIER_STYLES[ev.recommendation];
+  const actionStyle = holdingEval ? HOLDING_ACTION_STYLES[holdingEval.holdingAction] : null;
+  const f = ev.fundamentals;
+  const t = ev.technicals;
+  const fit = ev.portfolioFit;
+  const tax = holdingEval?.taxImpact;
+  const arch = ev.archetype;
+  const archId = arch.id;
+
+  // Lock background scroll & support Escape to close (0px list scroll jump!)
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end md:items-stretch md:justify-end"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={ev.security.name}
+        className="w-full md:max-w-2xl h-[92dvh] md:h-full rounded-t-3xl md:rounded-none md:border-l border-t md:border-t-0 border-slate-700/80 bg-slate-950 flex flex-col overflow-hidden shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Sticky Sheet Header */}
+        <div className="shrink-0 px-4 pt-3.5 pb-3 border-b border-slate-800/90 bg-slate-900/95 space-y-2.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h3 className="text-base font-bold text-white truncate max-w-full">
+                  {ev.security.name}
+                </h3>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                    actionStyle ? actionStyle.badge : tierStyle.badge
+                  }`}
+                >
+                  {holdingEval ? holdingEval.holdingActionLabel : ev.recommendationLabel}
+                </span>
+                <span
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+                    ARCHETYPE_BADGE_STYLES[arch.badgeTone]
+                  }`}
+                >
+                  {arch.shortLabel}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 tabular-nums">
+                <span className="font-mono text-slate-300">
+                  {f?.symbol || ev.security.tickerSymbol || ev.security.isin || '–'}
+                </span>
+                {t.currentPrice > 0 && (
+                  <>
+                    <span>·</span>
+                    <span className="font-semibold text-slate-100">
+                      {formatCurrency(t.currentPrice, ev.security.currencyCode, false)}
+                    </span>
+                  </>
+                )}
+                {t.dayChangePct != null && (
+                  <span className={t.dayChangePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    ({formatPercent(t.dayChangePct)})
+                  </span>
+                )}
+                {f?.industry && (
+                  <>
+                    <span>·</span>
+                    <span className="truncate">{f.industry}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <div
+                className={`w-11 h-11 rounded-2xl border flex flex-col items-center justify-center ${
+                  actionStyle ? actionStyle.ring : tierStyle.ring
+                }`}
+              >
+                <span className="text-sm font-black leading-none tabular-nums">
+                  {ev.compositeScore}
+                </span>
+                <span className="text-[9px] opacity-75 font-semibold mt-0.5">/ 100</span>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+                aria-label="Detailansicht schließen"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* 4 Clean Sub-Tabs inside the Detail Sheet */}
+          <div className="grid grid-cols-4 gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800/80">
+            {(
+              [
+                { id: 'overview', label: 'Überblick' },
+                { id: 'fundamental', label: 'Fundamental' },
+                { id: 'taxFit', label: holdingEval ? 'Steuer & Fit' : 'Depot-Fit' },
+                { id: 'thesis', label: 'These' },
+              ] as Array<{ id: SheetTab; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSheetTab(tab.id)}
+                className={`min-h-[36px] px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors ${
+                  sheetTab === tab.id
+                    ? 'bg-indigo-500 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Scrollable Sheet Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+          {/* Executive CIO Summary (shown on Overview tab) */}
+          {sheetTab === 'overview' && (
+            <div className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-3.5 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
+                CIO-Kurzurteil · {arch.label}
+              </div>
+              <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                {ev.executiveSummary}
+              </p>
+              {holdingEval && (
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  {holdingEval.holdingActionReason}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* TAB: Steuer & Fit -> Portfolio Holder German Tax & Position Management Panel */}
+          {sheetTab === 'taxFit' && holdingEval && tax && (
             <div className="rounded-2xl bg-slate-900/90 border border-amber-500/25 p-3 space-y-2.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
@@ -1763,7 +1894,73 @@ function WatchlistCard({
             </div>
           )}
 
-          {/* 1. 6-Pillar Score Breakdown */}
+          {/* TAB: Steuer & Fit -> Portfolio Fit, Correlation, ETF Overlap & Risk-Parity Target Card */}
+          {sheetTab === 'taxFit' && (
+            <div className="rounded-2xl bg-slate-900/90 border border-slate-800/90 p-3.5 space-y-3 text-xs">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                <Scale className="w-3.5 h-3.5" />
+                <span>Depot-Fit, Korrelation &amp; Positionsgröße</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 tabular-nums">
+                <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+                  <div className="text-[10px] text-slate-400">Wochen-Korrelation</div>
+                  <div className="text-sm font-bold mt-0.5">
+                    <ColoredVal
+                      text={
+                        fit.portfolioCorrelation != null
+                          ? `${fit.portfolioCorrelation.toFixed(2)}`
+                          : '–'
+                      }
+                      score={scoreCorrelation(fit.portfolioCorrelation)}
+                    />
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {fit.portfolioCorrelation == null
+                      ? 'Wenig Historie'
+                      : fit.portfolioCorrelation < 0.4
+                      ? 'Starker Diversifikator'
+                      : fit.portfolioCorrelation < 0.72
+                      ? 'Moderater Gleichlauf'
+                      : 'Hoher Gleichlauf'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">
+                  <div className="text-[10px] text-slate-400">Zielgröße (Risk-Parity)</div>
+                  <div className="text-sm font-bold text-slate-100 mt-0.5">
+                    ~{fit.recommendedWeightPct.toFixed(1)} %
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {formatCurrency(fit.recommendedAmountEur, ccy, privacyMode, { compact: true })}{' '}
+                    Zukauf-Kapazität
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5 space-y-1">
+                <div className="text-[10px] text-slate-400">Gesamtes Depot-Exposure (Direkt + ETFs)</div>
+                <div className="text-xs font-semibold text-sky-300 tabular-nums">
+                  {fit.totalExistingExposurePct >= 0.05
+                    ? `${fit.totalExistingExposurePct.toFixed(2)} % (${formatCurrency(
+                        fit.totalExistingExposureEur,
+                        ccy,
+                        privacyMode,
+                        { compact: true }
+                      )})`
+                    : '0,0 % (noch nicht im Depot enthalten)'}
+                </div>
+                {fit.indirectSources.length > 0 && (
+                  <div className="text-[11px] text-slate-400">
+                    Indirekt via ETFs: {fit.indirectSources.join(', ')}
+                  </div>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-300 leading-relaxed">
+                <strong className="text-slate-200">Tranchen-Hinweis:</strong> {fit.tranchesNote}
+              </div>
+            </div>
+          )}
+
+          {/* 1. 6-Pillar Score Breakdown (shown on Overview & Fundamental) */}
+          {(sheetTab === 'overview' || sheetTab === 'fundamental') && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -1830,13 +2027,14 @@ function WatchlistCard({
               </div>
             )}
           </div>
+          )}
 
-          {/* 2. Embedded Technical Chart: Price + SMA 50 + SMA 200 */}
-          {t.chartSeries.length > 5 && (
+          {/* 2. Embedded Technical Chart: Price + SMA 50 + SMA 200 (Overview tab) */}
+          {sheetTab === 'overview' && t.chartSeries.length > 5 && (
             <div className="rounded-2xl bg-slate-900/80 border border-slate-800/80 p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
-                  Charttechnik (letzte ~180 Handelstage)
+                  Charttechnik (letzte 1,5 Jahre)
                   <InfoTip
                     title="Gleitende Durchschnitte (SMA 50 & SMA 200)"
                     body="Die SMA 50 (gelb) zeigt den mittelfristigen Trend, die SMA 200 (violett gestrichelt) den langfristigen Bullen-/Bärenmarkt-Filter. Kreuzt SMA 50 von unten über SMA 200 spricht man von einem Golden Cross (bullisch), umgekehrt von einem Death Cross."
@@ -1925,7 +2123,8 @@ function WatchlistCard({
             </div>
           )}
 
-          {/* 3. Deep Metrics Grid: Valuation, Quality/Growth, Technicals, Wall Street & Depot-Fit */}
+          {/* 3. Deep Metrics Grid: Valuation, Quality/Growth, Technicals, Wall Street & Depot-Fit (Fundamental tab) */}
+          {sheetTab === 'fundamental' && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-end gap-2 text-[10px] text-slate-400 px-1">
               <span>Schwach</span>
@@ -2433,8 +2632,11 @@ function WatchlistCard({
               </div>
             </div>
           </div>
+          )}
 
-          {/* 4. Bull Case vs. Bear Case */}
+          {/* 4. Bull Case vs. Bear Case (Thesis tab) */}
+          {sheetTab === 'thesis' && (
+          <>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div className="rounded-xl bg-emerald-500/8 border border-emerald-500/25 p-3 space-y-1.5">
               <div className="flex items-center gap-1.5 font-bold text-emerald-300">
@@ -2481,9 +2683,11 @@ function WatchlistCard({
             </div>
             <p className="text-slate-200 leading-relaxed">{ev.entryStrategy}</p>
           </div>
+          </>
+          )}
         </div>
-      )}
-    </article>
+      </div>
+    </div>
   );
 }
 

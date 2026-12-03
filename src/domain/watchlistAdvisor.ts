@@ -420,10 +420,17 @@ function computeTechnicals(
     }
   }
 
-  // Build compact chart series (last ~180 trading days, downsampled to <= 90 points with SMA 50 & SMA 200)
-  const chartStart = Math.max(0, prices.length - 180);
+  // Build compact chart series (last 1.5 years / 548 calendar days, downsampled to <= 140 points with SMA 50 & SMA 200)
+  const cutoffEpoch = lastEp - 548;
+  let chartStart = 0;
+  for (let i = 0; i < prices.length; i++) {
+    if (prices[i].epochDay >= cutoffEpoch) {
+      chartStart = i;
+      break;
+    }
+  }
   const windowLen = prices.length - chartStart;
-  const step = Math.max(1, Math.floor(windowLen / 90));
+  const step = Math.max(1, Math.floor(windowLen / 140));
   const chartSeries: WatchlistChartPoint[] = [];
   for (let i = chartStart; i < prices.length; i++) {
     if ((i - chartStart) % step !== 0 && i !== prices.length - 1) continue;
