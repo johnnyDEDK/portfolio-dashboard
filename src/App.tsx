@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Binoculars,
   Sparkles,
+  Newspaper,
 } from 'lucide-react';
 import { parsePortfolioBinary } from './parser/portfolioParser';
 import { buildPortfolioSnapshot } from './domain/engine';
@@ -43,6 +44,7 @@ import {
 import { OverviewDashboard } from './dashboards/OverviewDashboard';
 import { HoldingsDashboard } from './dashboards/HoldingsDashboard';
 import { WatchlistDashboard } from './dashboards/WatchlistDashboard';
+import { NewsDashboard } from './dashboards/NewsDashboard';
 import { BenchmarkDashboard } from './dashboards/BenchmarkDashboard';
 import { AnalyticsDashboard } from './dashboards/AnalyticsDashboard';
 import { AllocationDashboard } from './dashboards/AllocationDashboard';
@@ -51,12 +53,13 @@ import { CustomDashboards, DEFAULT_CUSTOM_DASHBOARDS } from './dashboards/Custom
 import { ImportModal } from './components/ImportModal';
 import { AiExportModal } from './components/AiExportModal';
 
-type NavTab = 'overview' | 'holdings' | 'watchlist' | 'benchmark' | 'analytics' | 'allocation' | 'dividends' | 'custom';
+type NavTab = 'overview' | 'holdings' | 'watchlist' | 'news' | 'benchmark' | 'analytics' | 'allocation' | 'dividends' | 'custom';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: typeof TrendingUp; mobileBottom?: boolean }> = [
   { id: 'overview', label: 'Übersicht', shortLabel: 'Start', icon: TrendingUp, mobileBottom: true },
   { id: 'holdings', label: 'Holdings', shortLabel: 'Depot', icon: Briefcase, mobileBottom: true },
   { id: 'watchlist', label: 'Research', shortLabel: 'Research', icon: Binoculars, mobileBottom: true },
+  { id: 'news', label: 'News', shortLabel: 'News', icon: Newspaper, mobileBottom: true },
   { id: 'benchmark', label: 'ETF-Vergleich', shortLabel: 'Vergl.', icon: GitCompareArrows, mobileBottom: true },
   { id: 'analytics', label: 'Analyse', shortLabel: 'Analyse', icon: BarChart3, mobileBottom: true },
   { id: 'allocation', label: 'Allokation', shortLabel: 'Allok.', icon: PieChart, mobileBottom: true },
@@ -546,6 +549,7 @@ export function App() {
                   onFocusHandled={() => setResearchFocusUuid(null)}
                 />
               )}
+              {activeTab === 'news' && <NewsDashboard snapshot={snapshot} />}
               {activeTab === 'benchmark' && (
                 <BenchmarkDashboard
                   snapshot={snapshot}
@@ -580,7 +584,7 @@ export function App() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800/90 px-0.5 pt-1 pb-safe">
-        <div className="grid grid-cols-7 gap-0.5">
+        <div className="grid grid-cols-8 gap-0.5">
           {NAV_ITEMS.filter((item) => item.mobileBottom).map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
