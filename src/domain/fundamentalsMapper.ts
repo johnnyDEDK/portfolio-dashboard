@@ -72,6 +72,10 @@ export interface SecurityFundamentals {
   bankRotcePct?: number | null; // Return on Tangible Common Equity (%) — higher is better (> 15% elite)
   bankPriceToTbv?: number | null; // Price / Tangible Book Value (x)
   bankLoanLossProvisionPct?: number | null; // Loan Loss Provision / RevenuesNetOfInterestExpense (%) — credit risk monitor
+  // US-SaaS / Software leading indicators (SEC EDGAR ASC 606 10-K/10-Q)
+  saasRpoUsd?: number | null; // Remaining Performance Obligations (contracted backlog in USD)
+  saasRpoGrowthYoYPct?: number | null; // RPO YoY growth (%) — leading growth indicator
+  saasDeferredRevGrowthYoYPct?: number | null; // Short-term Deferred Revenue YoY growth (%)
   // ETF-specific
   terPct: number | null;
   fetchedAt: number;

@@ -2845,6 +2845,38 @@ function SecurityResearchSheet({
                         }}
                       />
                     )}
+                  {!ev.isEtf &&
+                    (f?.saasRpoUsd != null || f?.saasRpoGrowthYoYPct != null || f?.saasDeferredRevGrowthYoYPct != null) && (
+                      <MetricLine
+                        label="SEC SaaS: RPO / RPO YoY / Def.Rev"
+                        value={
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <span className="text-slate-200">
+                              {f?.saasRpoUsd != null ? fmtMarketCap(f.saasRpoUsd, 'USD') : '–'}
+                            </span>
+                            <span className="text-slate-600">/</span>
+                            <ColoredVal
+                              text={f?.saasRpoGrowthYoYPct != null ? formatPercent(f.saasRpoGrowthYoYPct) : '–'}
+                              score={scoreRevenueGrowth(f?.saasRpoGrowthYoYPct, archId)}
+                            />
+                            <span className="text-slate-600">/</span>
+                            <ColoredVal
+                              text={
+                                f?.saasDeferredRevGrowthYoYPct != null
+                                  ? formatPercent(f.saasDeferredRevGrowthYoYPct)
+                                  : '–'
+                              }
+                              score={scoreRevenueGrowth(f?.saasDeferredRevGrowthYoYPct, archId)}
+                            />
+                          </span>
+                        }
+                        info={{
+                          title: 'SEC EDGAR (ASC 606): RPO-Auftragsbestand & Deferred Revenue',
+                          body: 'Remaining Performance Obligations (RPO) sind vertraglich gesicherte, noch nicht als Umsatz verbuchte Kundenverträge; Deferred Revenue sind bereits bezahlte Abo-Vorauszahlungen. Beide sind wichtige Frühindikatoren für künftiges SaaS-Wachstum.',
+                          tip: 'Stark (grün): RPO-Wachstum ≥ +20 % YoY (ideal: schneller als aktuelles Umsatzwachstum). Warnsignal (rot): RPO-Wachstum < +5 % oder negativ.',
+                        }}
+                      />
+                    )}
                   {!ev.isEtf && (f?.sbcPctOfRevenue != null || f?.shareDilutionYoYPct != null) && (
                     <MetricLine
                       label="SBC / FCF ex SBC / Akt. YoY"

@@ -80,6 +80,9 @@ async function enrichUsStockWithSecEdgar(
       bankEfficiencyRatioPct?: number | null;
       bankLoanLossProvisionPct?: number | null;
       tangibleCommonEquityUsd?: number | null;
+      saasRpoUsd?: number | null;
+      saasRpoGrowthYoYPct?: number | null;
+      saasDeferredRevGrowthYoYPct?: number | null;
     };
     const tce = sec.tangibleCommonEquityUsd;
     const bankRotcePct =
@@ -100,6 +103,9 @@ async function enrichUsStockWithSecEdgar(
       bankLoanLossProvisionPct: sec.bankLoanLossProvisionPct ?? f.bankLoanLossProvisionPct ?? null,
       bankRotcePct,
       bankPriceToTbv,
+      saasRpoUsd: sec.saasRpoUsd ?? f.saasRpoUsd ?? null,
+      saasRpoGrowthYoYPct: sec.saasRpoGrowthYoYPct ?? f.saasRpoGrowthYoYPct ?? null,
+      saasDeferredRevGrowthYoYPct: sec.saasDeferredRevGrowthYoYPct ?? f.saasDeferredRevGrowthYoYPct ?? null,
     };
   } catch {
     return f;

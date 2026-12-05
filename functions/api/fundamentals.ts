@@ -140,6 +140,9 @@ async function fetchSecEdgarSbcAndDilution(
   bankEfficiencyRatioPct: number | null;
   bankLoanLossProvisionPct: number | null;
   tangibleCommonEquityUsd: number | null;
+  saasRpoUsd: number | null;
+  saasRpoGrowthYoYPct: number | null;
+  saasDeferredRevGrowthYoYPct: number | null;
 }> {
   const empty = {
     sbcPctOfRevenue: null,
@@ -148,6 +151,9 @@ async function fetchSecEdgarSbcAndDilution(
     bankEfficiencyRatioPct: null,
     bankLoanLossProvisionPct: null,
     tangibleCommonEquityUsd: null,
+    saasRpoUsd: null,
+    saasRpoGrowthYoYPct: null,
+    saasDeferredRevGrowthYoYPct: null,
   };
   try {
     const cik = await getSecCikForTicker(ticker);
@@ -280,6 +286,39 @@ async function fetchSecEdgarSbcAndDilution(
       }
     }
 
+    // US-SaaS / Software ASC 606 Leading Indicators: Remaining Performance Obligations (RPO) & Deferred Revenue YoY
+    const computeLatestAndYoY = (
+      concept: string
+    ): { latestVal: number | null; yoyPct: number | null } => {
+      const rows = getLatestRows(concept).filter((r) => typeof r.val === 'number' && r.val > 0 && r.end);
+      if (rows.length === 0) return { latestVal: null, yoyPct: null };
+      // Deduplicate by end date keeping highest (full consolidated) value
+      const byEnd = new Map<string, number>();
+      for (const r of rows) {
+        const key = String(r.end);
+        const prev = byEnd.get(key);
+        if (prev == null || (r.val ?? 0) > prev) byEnd.set(key, r.val as number);
+      }
+      const unique = [...byEnd.entries()]
+        .map(([end, val]) => ({ end, val, ms: Date.parse(end) }))
+        .filter((x) => Number.isFinite(x.ms))
+        .sort((a, b) => b.ms - a.ms);
+      if (unique.length === 0) return { latestVal: null, yoyPct: null };
+      const latest = unique[0];
+      const prior = unique.find(
+        (x) => latest.ms - x.ms >= 320 * 86_400_000 && latest.ms - x.ms <= 420 * 86_400_000
+      );
+      let yoyPct: number | null = null;
+      if (prior && prior.val > 0) {
+        const g = ((latest.val - prior.val) / prior.val) * 100;
+        if (g >= -90 && g <= 400) yoyPct = Number(g.toFixed(1));
+      }
+      return { latestVal: Math.round(latest.val), yoyPct };
+    };
+
+    const rpo = computeLatestAndYoY('RevenueRemainingPerformanceObligation');
+    const defRev = computeLatestAndYoY('ContractWithCustomerLiabilityCurrent');
+
     return {
       sbcPctOfRevenue,
       fcfMarginExSbcPct,
@@ -287,6 +326,9 @@ async function fetchSecEdgarSbcAndDilution(
       bankEfficiencyRatioPct,
       bankLoanLossProvisionPct,
       tangibleCommonEquityUsd,
+      saasRpoUsd: rpo.latestVal,
+      saasRpoGrowthYoYPct: rpo.yoyPct,
+      saasDeferredRevGrowthYoYPct: defRev.yoyPct,
     };
   } catch {
     return empty;

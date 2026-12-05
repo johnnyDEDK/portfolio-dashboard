@@ -459,4 +459,67 @@ describe('Institutional Research Gates, Reverse DCF & Euler MCTR', () => {
     expect(evStressed.forensicFlags.some((fl) => fl.id === 'bank_credit_stress')).toBe(true);
     expect(evStressed.forensicFlags.some((fl) => fl.id === 'bank_inefficiency')).toBe(true);
   });
+
+  it('rewards accelerating SaaS RPO YoY backlog growth and flags decelerating RPO in Growth & Thesis', () => {
+    const sAccel: Security = {
+      uuid: 'sec-rpo-accel',
+      name: 'Accelerating Cloud SaaS',
+      isin: 'US0000000040',
+      tickerSymbol: 'ACCL',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(90, 110),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 110 },
+    };
+    const sDecel: Security = {
+      uuid: 'sec-rpo-decel',
+      name: 'Decelerating Cloud SaaS',
+      isin: 'US0000000041',
+      tickerSymbol: 'DECL',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(90, 110),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 110 },
+    };
+
+    const shared = {
+      sector: 'Technology Services',
+      industry: 'Packaged Software',
+      psRatio: 8,
+      evToSalesForward: 6.5,
+      grossMarginPct: 74,
+      fcfMarginPct: 22,
+      revenueGrowthYoYPct: 22,
+      revenueGrowthForwardPct: 22,
+    };
+
+    const fAccel = baseFund({
+      key: 'US0000000040',
+      ...shared,
+      saasRpoUsd: 9_600_000_000,
+      saasRpoGrowthYoYPct: 34.0,
+      saasDeferredRevGrowthYoYPct: 28.0,
+    });
+    const fDecel = baseFund({
+      key: 'US0000000041',
+      ...shared,
+      saasRpoUsd: 2_100_000_000,
+      saasRpoGrowthYoYPct: 1.5,
+      saasDeferredRevGrowthYoYPct: 2.0,
+    });
+
+    const evals = evaluateWatchlist(
+      makeSnapshot([sAccel, sDecel]),
+      [sAccel.uuid, sDecel.uuid],
+      { US0000000040: fAccel, US0000000041: fDecel }
+    );
+    const evAccel = evals.find((e) => e.security.uuid === 'sec-rpo-accel')!;
+    const evDecel = evals.find((e) => e.security.uuid === 'sec-rpo-decel')!;
+
+    expect(evAccel.pillars.find((p) => p.id === 'growth')!.score!).toBeGreaterThan(
+      evDecel.pillars.find((p) => p.id === 'growth')!.score! + 10
+    );
+    expect(evAccel.bullPoints.some((b) => b.includes('RPO'))).toBe(true);
+    expect(evDecel.bearPoints.some((b) => b.includes('RPO'))).toBe(true);
+  });
 });

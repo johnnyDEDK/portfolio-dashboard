@@ -114,7 +114,7 @@ const ARCHETYPE_PROFILES: Record<StockArchetypeId, StockArchetypeProfile> = {
     primaryMetricsSummary: 'Umsatzwachstum YoY, Rule of 40, KUV ÷ Wachstum, Brutto- & FCF-Marge',
     excludedMetricsSummary: 'KBV, Dividendenrendite, EV/EBITDA (bei hoher Reinvestition)',
     dataGapCaveat:
-      'Enthält Forward-Umsatz, F&E-Quote sowie (für US-Aktien via SEC EDGAR) exakte SBC- & Verwässerungsdaten. SaaS-Kundenmetriken wie Net-Dollar-Retention (NDR) & RPO stehen nur im Fließtext der Quartalsberichte.',
+      'Enthält Forward-Umsatz, F&E-Quote sowie (für US-Aktien via SEC EDGAR) exakte SBC-, Verwässerungs- & RPO-Auftragsbestandsdaten. Nur Net-Dollar-Retention (NDR) steht als Non-GAAP-KPI ausschließlich im Fließtext der Quartalsberichte.',
     pillarWeights: {
       valuation: 0.18,
       quality: 0.20,

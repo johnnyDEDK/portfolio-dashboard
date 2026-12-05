@@ -1748,6 +1748,24 @@ function scoreGrowth(
     pts += 10;
   }
 
+  // SEC EDGAR ASC 606 Leading Growth Indicators (RPO & Deferred Revenue YoY)
+  if (f.saasRpoGrowthYoYPct != null) {
+    const w = archetype.id === 'HIGH_GROWTH_TECH' ? 1.3 : 0.8;
+    count += w;
+    if (f.saasRpoGrowthYoYPct >= 30) pts += 94 * w;
+    else if (f.saasRpoGrowthYoYPct >= 20) pts += 80 * w;
+    else if (f.saasRpoGrowthYoYPct >= 10) pts += 62 * w;
+    else if (f.saasRpoGrowthYoYPct >= 0) pts += 42 * w;
+    else pts += 18 * w;
+  } else if (f.saasDeferredRevGrowthYoYPct != null) {
+    const w = archetype.id === 'HIGH_GROWTH_TECH' ? 0.9 : 0.5;
+    count += w;
+    if (f.saasDeferredRevGrowthYoYPct >= 25) pts += 90 * w;
+    else if (f.saasDeferredRevGrowthYoYPct >= 14) pts += 74 * w;
+    else if (f.saasDeferredRevGrowthYoYPct >= 5) pts += 56 * w;
+    else pts += 30 * w;
+  }
+
   if (count === 0) return { score: null, summary: 'Keine Wachstumsdaten' };
   const score = Math.round(clamp(pts / count, 10, 98));
   const summary =
@@ -2349,6 +2367,19 @@ export function evaluateWatchlist(
       if (fund.piotroskiFScore != null && fund.piotroskiFScore >= 8) {
         bullPoints.push(
           `Exzellente Bilanzdynamik: Piotroski F-Score ${fund.piotroskiFScore}/9 bestätigt steigende operative Qualität.`
+        );
+      }
+      if (fund.saasRpoGrowthYoYPct != null && fund.saasRpoGrowthYoYPct >= 20) {
+        bullPoints.push(
+          `Starker SaaS-Auftragsbestand (RPO): +${fund.saasRpoGrowthYoYPct.toFixed(1)} % YoY laut SEC 10-Q/10-K — klarer Frühindikator für künftiges Umsatzwachstum.`
+        );
+      } else if (
+        fund.saasRpoGrowthYoYPct != null &&
+        fund.saasRpoGrowthYoYPct < 5 &&
+        (fund.revenueGrowthYoYPct ?? 0) > 12
+      ) {
+        bearPoints.push(
+          `Abkühlender RPO-Auftragsbestand (${fund.saasRpoGrowthYoYPct >= 0 ? '+' : ''}${fund.saasRpoGrowthYoYPct.toFixed(1)} % YoY vs. Umsatz +${fund.revenueGrowthYoYPct?.toFixed(1)} %) — Wachstum könnte sich verlangsamen.`
         );
       }
 
