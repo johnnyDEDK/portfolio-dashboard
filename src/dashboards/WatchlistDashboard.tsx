@@ -50,6 +50,9 @@ import {
   type StockArchetypeProfile,
 } from '../domain/stockArchetype';
 import {
+  scoreBankEfficiencyRatio,
+  scoreBankLoanLossProvision,
+  scoreBankRotce,
   scoreBeta,
   scoreBollingerPctB,
   scoreComposite,
@@ -2028,27 +2031,81 @@ function SecurityResearchSheet({
                       </div>
                     </div>
                     <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
-                      <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
-                        <span>Piotroski / 5J-CAGR</span>
-                        <InfoTip
-                          title="Piotroski F-Score & 5-Jahres-Umsatzwachstum"
-                          body="Der Piotroski F-Score (0–9) prüft 9 Bilanz-, Cashflow- und Profitabilitätstrends. Daneben steht das durchschnittliche jährliche Umsatzwachstum der letzten 5 Jahre (5J-CAGR)."
-                          tip="Piotroski: 7–9/9 = sehr stark (grün), 4–6/9 = solide/neutral (gelb), 0–2/9 = Warnsignal (rot). 5J-CAGR: > +12 % p.a. stark (grün), 0–6 % moderat (gelb), negativ = schrumpfend (rot)."
-                        />
-                      </div>
-                      <div className="text-xs font-bold mt-0.5">
-                        <span className="inline-flex items-center gap-1">
-                          <ColoredVal
-                            text={f?.piotroskiFScore != null ? `${f.piotroskiFScore}/9` : '–'}
-                            score={scorePiotroski(f?.piotroskiFScore)}
-                          />
-                          <span className="text-slate-500 font-normal">·</span>
-                          <ColoredVal
-                            text={f?.revenueCagr5YPct != null ? formatPercent(f.revenueCagr5YPct) : '–'}
-                            score={scoreRevenueGrowth(f?.revenueCagr5YPct, archId)}
-                          />
-                        </span>
-                      </div>
+                      {archId === 'FINANCIAL' ? (
+                        f?.bankEfficiencyRatioPct != null ? (
+                          <>
+                            <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                              <span>Effizienz / ROTCE</span>
+                              <InfoTip
+                                title="Bank Cost-Income-Ratio & ROTCE (SEC 10-K/10-Q)"
+                                body="Spezifische Bank-Kernkennzahlen aus offiziellen SEC-EDGAR-Daten (da der klassische Piotroski F-Score für Banken bilanziell nicht definiert ist): Cost-Income-Ratio (Verwaltungsaufwand ÷ Nettoerträge) und Return on Tangible Common Equity (ROTCE)."
+                                tip="Cost-Income: ≤ 55 % Weltklasse (grün), 55–65 % solide (gelb), > 72 % ineffizient (rot). ROTCE: ≥ 16 % stark (grün), 10–14 % solide (gelb), < 8 % schwach (rot)."
+                              />
+                            </div>
+                            <div className="text-xs font-bold mt-0.5">
+                              <span className="inline-flex items-center gap-1">
+                                <ColoredVal
+                                  text={`${fmtNum(f.bankEfficiencyRatioPct, 1)}%`}
+                                  score={scoreBankEfficiencyRatio(f.bankEfficiencyRatioPct)}
+                                />
+                                <span className="text-slate-500 font-normal">·</span>
+                                <ColoredVal
+                                  text={f.bankRotcePct != null ? `${fmtNum(f.bankRotcePct, 1)}%` : '–'}
+                                  score={scoreBankRotce(f.bankRotcePct)}
+                                />
+                              </span>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                              <span>ROE / 5J-CAGR</span>
+                              <InfoTip
+                                title="Eigenkapitalrendite (ROE) & 5J-Ertragswachstum"
+                                body="Für Banken und Versicherer ist der klassische Piotroski F-Score bilanziell nicht definiert. Stattdessen ist die Eigenkapitalrendite (ROE) zusammen mit dem 5-Jahres-Ertragswachstum der maßgebliche Qualitäts-Anker."
+                                tip="ROE: ≥ 15 % sehr stark (grün), 10–13 % solide (gelb), < 7 % schwach (rot). 5J-CAGR: > +8 % p.a. stark für Finanzwerte."
+                              />
+                            </div>
+                            <div className="text-xs font-bold mt-0.5">
+                              <span className="inline-flex items-center gap-1">
+                                <ColoredVal
+                                  text={f?.roePct != null ? `${fmtNum(f.roePct, 1)}%` : '–'}
+                                  score={scoreRoe(f?.roePct, archId)}
+                                />
+                                <span className="text-slate-500 font-normal">·</span>
+                                <ColoredVal
+                                  text={f?.revenueCagr5YPct != null ? formatPercent(f.revenueCagr5YPct) : '–'}
+                                  score={scoreRevenueGrowth(f?.revenueCagr5YPct, archId)}
+                                />
+                              </span>
+                            </div>
+                          </>
+                        )
+                      ) : (
+                        <>
+                          <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                            <span>Piotroski / 5J-CAGR</span>
+                            <InfoTip
+                              title="Piotroski F-Score & 5-Jahres-Umsatzwachstum"
+                              body="Der Piotroski F-Score (0–9) prüft 9 Bilanz-, Cashflow- und Profitabilitätstrends. Daneben steht das durchschnittliche jährliche Umsatzwachstum der letzten 5 Jahre (5J-CAGR)."
+                              tip="Piotroski: 7–9/9 = sehr stark (grün), 4–6/9 = solide/neutral (gelb), 0–2/9 = Warnsignal (rot). 5J-CAGR: > +12 % p.a. stark (grün), 0–6 % moderat (gelb), negativ = schrumpfend (rot)."
+                            />
+                          </div>
+                          <div className="text-xs font-bold mt-0.5">
+                            <span className="inline-flex items-center gap-1">
+                              <ColoredVal
+                                text={f?.piotroskiFScore != null ? `${f.piotroskiFScore}/9` : '–'}
+                                score={scorePiotroski(f?.piotroskiFScore)}
+                              />
+                              <span className="text-slate-500 font-normal">·</span>
+                              <ColoredVal
+                                text={f?.revenueCagr5YPct != null ? formatPercent(f.revenueCagr5YPct) : '–'}
+                                score={scoreRevenueGrowth(f?.revenueCagr5YPct, archId)}
+                              />
+                            </span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
@@ -2374,7 +2431,11 @@ function SecurityResearchSheet({
             {arch.dataGapCaveat && (
               <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 px-3 py-1.5 text-[11px] text-slate-400 leading-snug flex items-start gap-2">
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-400/80 shrink-0 mt-0.5" />
-                <span>{arch.dataGapCaveat}</span>
+                <span>
+                  {archId === 'FINANCIAL' && f?.bankEfficiencyRatioPct != null
+                    ? 'SEC-EDGAR-Bankdaten aktiv (Cost-Income-Ratio, ROTCE, P/TBV & Kreditrisikovorsorge) — nur regulatorische CET1-Quote nicht im Feed.'
+                    : arch.dataGapCaveat}
+                </span>
               </div>
             )}
           </div>
@@ -2754,6 +2815,36 @@ function SecurityResearchSheet({
                       }}
                     />
                   )}
+                  {!ev.isEtf &&
+                    archId === 'FINANCIAL' &&
+                    (f?.bankEfficiencyRatioPct != null || f?.bankRotcePct != null || f?.bankLoanLossProvisionPct != null) && (
+                      <MetricLine
+                        label="SEC Bank: CIR / ROTCE / Risikovors."
+                        value={
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <ColoredVal
+                              text={f?.bankEfficiencyRatioPct != null ? `${fmtNum(f.bankEfficiencyRatioPct, 1)}%` : '–'}
+                              score={scoreBankEfficiencyRatio(f?.bankEfficiencyRatioPct)}
+                            />
+                            <span className="text-slate-600">/</span>
+                            <ColoredVal
+                              text={f?.bankRotcePct != null ? `${fmtNum(f.bankRotcePct, 1)}%` : '–'}
+                              score={scoreBankRotce(f?.bankRotcePct)}
+                            />
+                            <span className="text-slate-600">/</span>
+                            <ColoredVal
+                              text={f?.bankLoanLossProvisionPct != null ? `${fmtNum(f.bankLoanLossProvisionPct, 1)}%` : '–'}
+                              score={scoreBankLoanLossProvision(f?.bankLoanLossProvisionPct)}
+                            />
+                          </span>
+                        }
+                        info={{
+                          title: 'SEC EDGAR Bank-Kennzahlen (10-K/10-Q)',
+                          body: 'Cost-Income-Ratio (CIR = Verwaltungsaufwand ÷ Nettoerträge), ROTCE (Eigenkapitalrendite auf materielles Eigenkapital ohne Goodwill) und Kreditrisikovorsorge in % der Nettoerträge.',
+                          tip: 'Gut (grün): CIR ≤ 55 %, ROTCE ≥ 16 %, Risikovorsorge ≤ 8 %. Warnsignal (rot): CIR ≥ 72 %, ROTCE < 8 % oder Risikovorsorge ≥ 22 %.',
+                        }}
+                      />
+                    )}
                   {!ev.isEtf && (f?.sbcPctOfRevenue != null || f?.shareDilutionYoYPct != null) && (
                     <MetricLine
                       label="SBC / FCF ex SBC / Akt. YoY"

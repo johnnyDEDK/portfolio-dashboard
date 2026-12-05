@@ -126,7 +126,8 @@ async function getSecCikForTicker(ticker: string): Promise<string | null> {
 }
 
 /**
- * Fetches official US-GAAP Stock-Based Compensation (SBC % of Revenue) and YoY Share Dilution (%)
+ * Fetches official US-GAAP Stock-Based Compensation (SBC % of Revenue), YoY Share Dilution (%),
+ * and US-Bank institutional ratios (Cost-Income Efficiency Ratio, Tangible Common Equity, Loan Loss Provision %)
  * from the free, official SEC EDGAR CompanyFacts XBRL API (10-K/10-Q).
  */
 async function fetchSecEdgarSbcAndDilution(
@@ -136,8 +137,18 @@ async function fetchSecEdgarSbcAndDilution(
   sbcPctOfRevenue: number | null;
   fcfMarginExSbcPct: number | null;
   shareDilutionYoYPct: number | null;
+  bankEfficiencyRatioPct: number | null;
+  bankLoanLossProvisionPct: number | null;
+  tangibleCommonEquityUsd: number | null;
 }> {
-  const empty = { sbcPctOfRevenue: null, fcfMarginExSbcPct: null, shareDilutionYoYPct: null };
+  const empty = {
+    sbcPctOfRevenue: null,
+    fcfMarginExSbcPct: null,
+    shareDilutionYoYPct: null,
+    bankEfficiencyRatioPct: null,
+    bankLoanLossProvisionPct: null,
+    tangibleCommonEquityUsd: null,
+  };
   try {
     const cik = await getSecCikForTicker(ticker);
     if (!cik) return empty;
@@ -161,6 +172,12 @@ async function fetchSecEdgarSbcAndDilution(
         .filter((u) => u.form === '10-K' && u.fp === 'FY' && typeof u.val === 'number' && u.end)
         .sort((a, b) => String(b.end).localeCompare(String(a.end)));
     };
+    const getLatestRows = (concept: string): FactRow[] => {
+      const units: FactRow[] = usGaap[concept]?.units?.USD || [];
+      return units
+        .filter((u) => (u.form === '10-K' || u.form === '10-Q') && typeof u.val === 'number' && u.end)
+        .sort((a, b) => String(b.end).localeCompare(String(a.end)));
+    };
 
     const sbcRows =
       getFyRows('AllocatedShareBasedCompensationExpense').length > 0
@@ -173,6 +190,7 @@ async function fetchSecEdgarSbcAndDilution(
       ...getFyRows('RevenueFromContractWithCustomerExcludingAssessedTax'),
       ...getFyRows('Revenues'),
       ...getFyRows('SalesRevenueNet'),
+      ...getFyRows('RevenuesNetOfInterestExpense'),
     ];
     let sbcPctOfRevenue: number | null = null;
     if (latestSbc?.end && typeof latestSbc.val === 'number' && latestSbc.val >= 0) {
@@ -209,7 +227,67 @@ async function fetchSecEdgarSbcAndDilution(
       }
     }
 
-    return { sbcPctOfRevenue, fcfMarginExSbcPct, shareDilutionYoYPct };
+    // US-Bank Institutional Ratios (Efficiency Ratio, Loan Loss Provision %, Tangible Common Equity)
+    let bankEfficiencyRatioPct: number | null = null;
+    let bankLoanLossProvisionPct: number | null = null;
+    let tangibleCommonEquityUsd: number | null = null;
+
+    const bankRevFy = getFyRows('RevenuesNetOfInterestExpense');
+    const nonIntExpFy = getFyRows('NoninterestExpense');
+    if (bankRevFy.length > 0 && nonIntExpFy.length > 0) {
+      const latestBankRev = bankRevFy[0];
+      const sameExp = nonIntExpFy.find((e) => e.end === latestBankRev.end);
+      if (
+        latestBankRev.val &&
+        latestBankRev.val > 0 &&
+        sameExp?.val != null &&
+        sameExp.val > 0
+      ) {
+        const eff = (sameExp.val / latestBankRev.val) * 100;
+        if (eff >= 15 && eff <= 150) {
+          bankEfficiencyRatioPct = Number(eff.toFixed(1));
+        }
+      }
+
+      const provFy = [
+        ...getFyRows('ProvisionForLoanLeaseAndOtherLosses'),
+        ...getFyRows('ProvisionForLoanAndLeaseLosses'),
+        ...getFyRows('ProvisionForLoanLossesExpensed'),
+      ];
+      const sameProv = provFy.find((p) => p.end === latestBankRev.end);
+      if (latestBankRev.val && latestBankRev.val > 0 && sameProv?.val != null) {
+        const provPct = (sameProv.val / latestBankRev.val) * 100;
+        if (provPct >= -15 && provPct <= 80) {
+          bankLoanLossProvisionPct = Number(provPct.toFixed(1));
+        }
+      }
+    }
+
+    // Tangible Common Equity (StockholdersEquity - Goodwill - Intangibles) from latest 10-Q/10-K
+    if (bankRevFy.length > 0 || nonIntExpFy.length > 0) {
+      const eqRow = getLatestRows('StockholdersEquity')[0];
+      if (eqRow?.val && eqRow.val > 0 && eqRow.end) {
+        const gwRow =
+          getLatestRows('Goodwill').find((g) => g.end === eqRow.end) ??
+          getLatestRows('Goodwill')[0];
+        const intRow =
+          getLatestRows('IntangibleAssetsNetExcludingGoodwill').find((g) => g.end === eqRow.end) ??
+          null;
+        const tce = eqRow.val - (gwRow?.val ?? 0) - (intRow?.val ?? 0);
+        if (tce > 0) {
+          tangibleCommonEquityUsd = Math.round(tce);
+        }
+      }
+    }
+
+    return {
+      sbcPctOfRevenue,
+      fcfMarginExSbcPct,
+      shareDilutionYoYPct,
+      bankEfficiencyRatioPct,
+      bankLoanLossProvisionPct,
+      tangibleCommonEquityUsd,
+    };
   } catch {
     return empty;
   }

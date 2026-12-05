@@ -851,6 +851,26 @@ export function evaluateForensicGates(
     });
   }
 
+  // 8. US-Bank Credit Provisioning & Cost-Income Stress Gate (SEC EDGAR 10-K/10-Q)
+  if (archId === 'FINANCIAL') {
+    if (f.bankLoanLossProvisionPct != null && f.bankLoanLossProvisionPct >= 22) {
+      flags.push({
+        id: 'bank_credit_stress',
+        severity: 'warning',
+        title: `Hohe Kreditrisikovorsorge (${f.bankLoanLossProvisionPct.toFixed(1)} % d. Erträge)`,
+        detail: `Überdurchschnittlich hohe Rückstellungen für Kreditausfälle laut SEC 10-K — Kreditbuch-Qualität genau beobachten.`,
+      });
+    }
+    if (f.bankEfficiencyRatioPct != null && f.bankEfficiencyRatioPct >= 75) {
+      flags.push({
+        id: 'bank_inefficiency',
+        severity: 'warning',
+        title: `Hohe Cost-Income-Ratio (${f.bankEfficiencyRatioPct.toFixed(1)} %)`,
+        detail: `Verwaltungsaufwand verschlingt über 75 % der Bank-Erträge (SEC 10-K) — operative Effizienz schwach.`,
+      });
+    }
+  }
+
   return flags;
 }
 
@@ -929,9 +949,12 @@ function scoreValuation(
   let count = 0;
   let financialPbToJustified: { justifiedPb: number; pbToJustified: number } | null = null;
 
-  // --- FINANCIAL (Banks / Insurers): Justified P/B vs. ROE + Financial P/E + Dividend Yield ---
+  // --- FINANCIAL (Banks / Insurers): Justified P/B (or P/TBV vs. ROTCE) + Financial P/E + Dividend Yield ---
   if (archetype.id === 'FINANCIAL') {
-    financialPbToJustified = computeFinancialPbToJustifiedRatio(f.pbRatio, f.roePct);
+    // Prefer Tangible Book Value vs. ROTCE when SEC EDGAR US-Bank data is available, else standard P/B vs. ROE
+    const effectivePb = f.bankPriceToTbv != null && f.bankPriceToTbv > 0 ? f.bankPriceToTbv : f.pbRatio;
+    const effectiveRoe = f.bankRotcePct != null ? f.bankRotcePct : f.roePct;
+    financialPbToJustified = computeFinancialPbToJustifiedRatio(effectivePb, effectiveRoe);
     if (financialPbToJustified) {
       count += 2.4;
       const r = financialPbToJustified.pbToJustified;
@@ -1309,28 +1332,52 @@ function scoreQuality(
   let pts = 0;
   let count = 0;
 
-  // --- FINANCIAL (Banks / Insurers): ROE + Net Margin ONLY (D/E, Current Ratio, ROIC, Gross Margin are N/A!) ---
+  // --- FINANCIAL (Banks / Insurers): ROE/ROTCE + Net Margin + SEC Bank Efficiency Ratio & Credit Provisioning ---
   if (archetype.id === 'FINANCIAL') {
-    if (f.roePct != null) {
+    const capitalReturn = f.bankRotcePct != null ? f.bankRotcePct : f.roePct;
+    if (capitalReturn != null) {
       count += 2.5;
-      if (f.roePct >= 16) pts += 94 * 2.5;
-      else if (f.roePct >= 12) pts += 80 * 2.5;
-      else if (f.roePct >= 8) pts += 62 * 2.5;
-      else if (f.roePct >= 4) pts += 40 * 2.5;
+      if (capitalReturn >= 16) pts += 94 * 2.5;
+      else if (capitalReturn >= 12) pts += 80 * 2.5;
+      else if (capitalReturn >= 8) pts += 62 * 2.5;
+      else if (capitalReturn >= 4) pts += 40 * 2.5;
       else pts += 18 * 2.5;
     }
     if (f.netMarginPct != null) {
-      count += 1.5;
-      if (f.netMarginPct >= 20) pts += 90 * 1.5;
-      else if (f.netMarginPct >= 12) pts += 76 * 1.5;
-      else if (f.netMarginPct >= 6) pts += 58 * 1.5;
-      else if (f.netMarginPct >= 0) pts += 38 * 1.5;
-      else pts += 15 * 1.5;
+      count += 1.4;
+      if (f.netMarginPct >= 20) pts += 90 * 1.4;
+      else if (f.netMarginPct >= 12) pts += 76 * 1.4;
+      else if (f.netMarginPct >= 6) pts += 58 * 1.4;
+      else if (f.netMarginPct >= 0) pts += 38 * 1.4;
+      else pts += 15 * 1.4;
+    }
+    if (f.bankEfficiencyRatioPct != null) {
+      count += 1.6;
+      // Cost-Income-Ratio: < 55% elite (e.g. JPM), 55-63% solid, 63-72% mediocre, >= 72% weak
+      if (f.bankEfficiencyRatioPct <= 55) pts += 92 * 1.6;
+      else if (f.bankEfficiencyRatioPct <= 63) pts += 76 * 1.6;
+      else if (f.bankEfficiencyRatioPct <= 72) pts += 54 * 1.6;
+      else pts += 26 * 1.6;
+    }
+    if (f.bankLoanLossProvisionPct != null) {
+      count += 1.0;
+      if (f.bankLoanLossProvisionPct <= 8) pts += 86 * 1.0;
+      else if (f.bankLoanLossProvisionPct <= 14) pts += 68 * 1.0;
+      else if (f.bankLoanLossProvisionPct <= 22) pts += 46 * 1.0;
+      else pts += 20 * 1.0;
     }
     if (count === 0) return { score: null, ruleOf40: null, summary: 'Keine Finanz-Qualitätsdaten (ROE)' };
     const score = Math.round(clamp(pts / count, 12, 96));
     const summary =
-      score >= 78
+      f.bankEfficiencyRatioPct != null
+        ? score >= 78
+          ? `Starke Bank-Qualität (Cost-Income ${f.bankEfficiencyRatioPct.toFixed(0)} % · ${
+              f.bankRotcePct != null ? `ROTCE ${f.bankRotcePct.toFixed(1)} %` : `ROE ${f.roePct?.toFixed(1) ?? '–'} %`
+            })`
+          : score >= 58
+          ? `Solide Bank-Profitabilität (Cost-Income ${f.bankEfficiencyRatioPct.toFixed(0)} %)`
+          : `Belastete Bank-Effizienz oder Kreditrisiko (Cost-Income ${f.bankEfficiencyRatioPct.toFixed(0)} %)`
+        : score >= 78
         ? 'Hohe Eigenkapitalrendite (ROE) & starke Ertragsqualität'
         : score >= 58
         ? 'Solide Profitabilität im Bank-/Versicherungssektor'

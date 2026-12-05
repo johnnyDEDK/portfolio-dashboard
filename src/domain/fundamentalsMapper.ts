@@ -67,6 +67,11 @@ export interface SecurityFundamentals {
   revenueCagr5YPct?: number | null;
   piotroskiFScore?: number | null; // 0..9
   altmanZScore?: number | null; // < 1.8 distress, > 3.0 safe
+  // US-Bank specific institutional metrics (SEC EDGAR 10-K/10-Q US-GAAP)
+  bankEfficiencyRatioPct?: number | null; // NoninterestExpense / RevenuesNetOfInterestExpense (%) — lower is better (< 55% elite)
+  bankRotcePct?: number | null; // Return on Tangible Common Equity (%) — higher is better (> 15% elite)
+  bankPriceToTbv?: number | null; // Price / Tangible Book Value (x)
+  bankLoanLossProvisionPct?: number | null; // Loan Loss Provision / RevenuesNetOfInterestExpense (%) — credit risk monitor
   // ETF-specific
   terPct: number | null;
   fetchedAt: number;

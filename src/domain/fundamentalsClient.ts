@@ -77,12 +77,29 @@ async function enrichUsStockWithSecEdgar(
       sbcPctOfRevenue?: number | null;
       fcfMarginExSbcPct?: number | null;
       shareDilutionYoYPct?: number | null;
+      bankEfficiencyRatioPct?: number | null;
+      bankLoanLossProvisionPct?: number | null;
+      tangibleCommonEquityUsd?: number | null;
     };
+    const tce = sec.tangibleCommonEquityUsd;
+    const bankRotcePct =
+      tce && tce > 0 && f.netIncomeTtm != null && f.currency === 'USD'
+        ? Number(((f.netIncomeTtm / tce) * 100).toFixed(1))
+        : f.bankRotcePct ?? null;
+    const bankPriceToTbv =
+      tce && tce > 0 && f.marketCap != null && f.marketCap > 0 && f.currency === 'USD'
+        ? Number((f.marketCap / tce).toFixed(2))
+        : f.bankPriceToTbv ?? null;
+
     return {
       ...f,
       sbcPctOfRevenue: sec.sbcPctOfRevenue ?? f.sbcPctOfRevenue ?? null,
       fcfMarginExSbcPct: sec.fcfMarginExSbcPct ?? f.fcfMarginExSbcPct ?? null,
       shareDilutionYoYPct: sec.shareDilutionYoYPct ?? f.shareDilutionYoYPct ?? null,
+      bankEfficiencyRatioPct: sec.bankEfficiencyRatioPct ?? f.bankEfficiencyRatioPct ?? null,
+      bankLoanLossProvisionPct: sec.bankLoanLossProvisionPct ?? f.bankLoanLossProvisionPct ?? null,
+      bankRotcePct,
+      bankPriceToTbv,
     };
   } catch {
     return f;

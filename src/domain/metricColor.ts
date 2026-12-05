@@ -466,3 +466,21 @@ export function scoreRndToRevenue(
   }
   return higherIsBetter(rndPct, 2, 10, 22);
 }
+
+/** US-Bank Cost-Income Efficiency Ratio (%): lower is better (< 55% elite, > 72% weak) */
+export function scoreBankEfficiencyRatio(effPct: number | null | undefined): number | null {
+  if (effPct == null || !Number.isFinite(effPct)) return null;
+  return lowerIsBetter(effPct, 52, 62, 74);
+}
+
+/** US-Bank ROTCE (Return on Tangible Common Equity %): higher is better (> 16% elite, < 8% weak) */
+export function scoreBankRotce(rotcePct: number | null | undefined): number | null {
+  if (rotcePct == null || !Number.isFinite(rotcePct)) return null;
+  return higherIsBetter(rotcePct, 6, 12, 18);
+}
+
+/** US-Bank Loan Loss Provision (% of net revenues): lower is cleaner credit quality */
+export function scoreBankLoanLossProvision(provPct: number | null | undefined): number | null {
+  if (provPct == null || !Number.isFinite(provPct)) return null;
+  return lowerIsBetter(provPct, 6, 13, 24);
+}

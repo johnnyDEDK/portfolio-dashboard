@@ -391,4 +391,72 @@ describe('Institutional Research Gates, Reverse DCF & Euler MCTR', () => {
     expect(analystPillar).toBeLessThanOrEqual(62);
     expect(ev.recommendation).toBe('HOLD');
   });
+
+  it('evaluates US-Bank SEC EDGAR efficiency ratio, ROTCE, P/TBV, and credit provisioning in Quality & Gates', () => {
+    const sElite: Security = {
+      uuid: 'sec-bank-elite',
+      name: 'JPMorgan Elite Bank',
+      isin: 'US0000000030',
+      tickerSymbol: 'JPM',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(90, 120),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 120 },
+    };
+    const sStressed: Security = {
+      uuid: 'sec-bank-stress',
+      name: 'Stressed Regional Bank',
+      isin: 'US0000000031',
+      tickerSymbol: 'STRB',
+      currencyCode: 'USD',
+      isRetired: false,
+      prices: makePriceSeries(90, 120),
+      latest: { date: '2025-06-18', epochDay: 20259, close: 120 },
+    };
+
+    const shared = {
+      sector: 'Finance',
+      industry: 'Major Banks',
+      peTtm: 12,
+      peForward: 11.5,
+      pbRatio: 1.5,
+      roePct: 12,
+      netMarginPct: 18,
+    };
+
+    const fElite = baseFund({
+      key: 'US0000000030',
+      ...shared,
+      bankEfficiencyRatioPct: 54.4,
+      bankRotcePct: 19.2,
+      bankPriceToTbv: 1.9,
+      bankLoanLossProvisionPct: 6.2,
+    });
+    const fStressed = baseFund({
+      key: 'US0000000031',
+      ...shared,
+      bankEfficiencyRatioPct: 77.5,
+      bankRotcePct: 7.4,
+      bankPriceToTbv: 1.9,
+      bankLoanLossProvisionPct: 26.0,
+    });
+
+    const evals = evaluateWatchlist(
+      makeSnapshot([sElite, sStressed]),
+      [sElite.uuid, sStressed.uuid],
+      { US0000000030: fElite, US0000000031: fStressed }
+    );
+    const evElite = evals.find((e) => e.security.uuid === 'sec-bank-elite')!;
+    const evStressed = evals.find((e) => e.security.uuid === 'sec-bank-stress')!;
+
+    expect(evElite.archetype.id).toBe('FINANCIAL');
+    expect(evElite.pillars.find((p) => p.id === 'quality')!.score!).toBeGreaterThan(
+      evStressed.pillars.find((p) => p.id === 'quality')!.score! + 25
+    );
+    expect(evElite.pillars.find((p) => p.id === 'valuation')!.score!).toBeGreaterThan(
+      evStressed.pillars.find((p) => p.id === 'valuation')!.score! + 15
+    );
+    expect(evStressed.forensicFlags.some((fl) => fl.id === 'bank_credit_stress')).toBe(true);
+    expect(evStressed.forensicFlags.some((fl) => fl.id === 'bank_inefficiency')).toBe(true);
+  });
 });
