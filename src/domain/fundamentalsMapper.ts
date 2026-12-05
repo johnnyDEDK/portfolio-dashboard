@@ -72,6 +72,10 @@ export interface SecurityFundamentals {
   bankRotcePct?: number | null; // Return on Tangible Common Equity (%) — higher is better (> 15% elite)
   bankPriceToTbv?: number | null; // Price / Tangible Book Value (x)
   bankLoanLossProvisionPct?: number | null; // Loan Loss Provision / RevenuesNetOfInterestExpense (%) — credit risk monitor
+  // US-Bank regulatory capital & credit ratios (official free US-FDIC BankFind API)
+  bankCet1RatioPct?: number | null; // Common Equity Tier 1 (CET1) Capital Ratio (%) — >= 12% fortress, < 9.5% warning
+  bankNetInterestMarginPct?: number | null; // Net Interest Margin (NIM %)
+  bankNplRatioPct?: number | null; // Non-Performing / Noncurrent Loans (% of total loans) — < 1% clean, > 2.5% stress
   // US-SaaS / Software leading indicators (SEC EDGAR ASC 606 10-K/10-Q)
   saasRpoUsd?: number | null; // Remaining Performance Obligations (contracted backlog in USD)
   saasRpoGrowthYoYPct?: number | null; // RPO YoY growth (%) — leading growth indicator

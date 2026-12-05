@@ -431,6 +431,9 @@ describe('Institutional Research Gates, Reverse DCF & Euler MCTR', () => {
       bankRotcePct: 19.2,
       bankPriceToTbv: 1.9,
       bankLoanLossProvisionPct: 6.2,
+      bankCet1RatioPct: 14.2,
+      bankNetInterestMarginPct: 2.9,
+      bankNplRatioPct: 0.76,
     });
     const fStressed = baseFund({
       key: 'US0000000031',
@@ -439,6 +442,9 @@ describe('Institutional Research Gates, Reverse DCF & Euler MCTR', () => {
       bankRotcePct: 7.4,
       bankPriceToTbv: 1.9,
       bankLoanLossProvisionPct: 26.0,
+      bankCet1RatioPct: 8.6, // triggers Red Flag!
+      bankNetInterestMarginPct: 1.4,
+      bankNplRatioPct: 3.1,
     });
 
     const evals = evaluateWatchlist(
@@ -458,6 +464,10 @@ describe('Institutional Research Gates, Reverse DCF & Euler MCTR', () => {
     );
     expect(evStressed.forensicFlags.some((fl) => fl.id === 'bank_credit_stress')).toBe(true);
     expect(evStressed.forensicFlags.some((fl) => fl.id === 'bank_inefficiency')).toBe(true);
+    expect(evStressed.forensicFlags.some((fl) => fl.id === 'bank_low_cet1')).toBe(true);
+    expect(evStressed.forensicFlags.some((fl) => fl.id === 'bank_high_npl')).toBe(true);
+    expect(evStressed.cappedByForensicGate).toBe(true);
+    expect(evStressed.recommendation).toBe('CAUTION');
   });
 
   it('rewards accelerating SaaS RPO YoY backlog growth and flags decelerating RPO in Growth & Thesis', () => {

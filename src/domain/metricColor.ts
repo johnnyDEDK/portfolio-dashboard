@@ -484,3 +484,21 @@ export function scoreBankLoanLossProvision(provPct: number | null | undefined): 
   if (provPct == null || !Number.isFinite(provPct)) return null;
   return lowerIsBetter(provPct, 6, 13, 24);
 }
+
+/** US-Bank CET1 Capital Ratio (FDIC %): >= 13% fortress (green), < 9.5% warning (red) */
+export function scoreBankCet1(cet1Pct: number | null | undefined): number | null {
+  if (cet1Pct == null || !Number.isFinite(cet1Pct)) return null;
+  return higherIsBetter(cet1Pct, 9, 11.5, 14);
+}
+
+/** US-Bank Net Interest Margin (FDIC NIM %): higher spread = stronger core banking profitability */
+export function scoreBankNim(nimPct: number | null | undefined): number | null {
+  if (nimPct == null || !Number.isFinite(nimPct)) return null;
+  return higherIsBetter(nimPct, 1.2, 2.3, 3.5);
+}
+
+/** US-Bank Non-Performing Loans (FDIC NPL %): lower is cleaner credit book (< 0.8% green, > 2.5% red) */
+export function scoreBankNpl(nplPct: number | null | undefined): number | null {
+  if (nplPct == null || !Number.isFinite(nplPct)) return null;
+  return lowerIsBetter(nplPct, 0.7, 1.5, 2.8);
+}

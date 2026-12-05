@@ -869,6 +869,22 @@ export function evaluateForensicGates(
         detail: `Verwaltungsaufwand verschlingt über 75 % der Bank-Erträge (SEC 10-K) — operative Effizienz schwach.`,
       });
     }
+    if (f.bankCet1RatioPct != null && f.bankCet1RatioPct < 9.5) {
+      flags.push({
+        id: 'bank_low_cet1',
+        severity: 'danger',
+        title: `Niedrige CET1-Kapitalquote (${f.bankCet1RatioPct.toFixed(1)} %)`,
+        detail: `Harte Kernkapitalquote (FDIC Call Report) unter 9,5 % — geringer Puffer gegen Kredit- oder Zinsstress.`,
+      });
+    }
+    if (f.bankNplRatioPct != null && f.bankNplRatioPct >= 2.5) {
+      flags.push({
+        id: 'bank_high_npl',
+        severity: 'warning',
+        title: `Erhöhte Problemkredite / NPL (${f.bankNplRatioPct.toFixed(2)} %)`,
+        detail: `Über 2,5 % notleidende Kredite im Kreditbuch (FDIC Call Report) — Abschreibungsrisiko prüfen.`,
+      });
+    }
   }
 
   return flags;
@@ -1365,6 +1381,27 @@ function scoreQuality(
       else if (f.bankLoanLossProvisionPct <= 14) pts += 68 * 1.0;
       else if (f.bankLoanLossProvisionPct <= 22) pts += 46 * 1.0;
       else pts += 20 * 1.0;
+    }
+    if (f.bankCet1RatioPct != null) {
+      count += 1.4;
+      if (f.bankCet1RatioPct >= 13) pts += 94 * 1.4;
+      else if (f.bankCet1RatioPct >= 11) pts += 80 * 1.4;
+      else if (f.bankCet1RatioPct >= 9.5) pts += 58 * 1.4;
+      else pts += 22 * 1.4;
+    }
+    if (f.bankNplRatioPct != null) {
+      count += 1.0;
+      if (f.bankNplRatioPct <= 0.8) pts += 90 * 1.0;
+      else if (f.bankNplRatioPct <= 1.5) pts += 72 * 1.0;
+      else if (f.bankNplRatioPct <= 2.5) pts += 48 * 1.0;
+      else pts += 20 * 1.0;
+    }
+    if (f.bankNetInterestMarginPct != null) {
+      count += 0.8;
+      if (f.bankNetInterestMarginPct >= 3.0) pts += 86 * 0.8;
+      else if (f.bankNetInterestMarginPct >= 2.2) pts += 70 * 0.8;
+      else if (f.bankNetInterestMarginPct >= 1.5) pts += 54 * 0.8;
+      else pts += 36 * 0.8;
     }
     if (count === 0) return { score: null, ruleOf40: null, summary: 'Keine Finanz-Qualitätsdaten (ROE)' };
     const score = Math.round(clamp(pts / count, 12, 96));

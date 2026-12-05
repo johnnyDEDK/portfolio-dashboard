@@ -57,6 +57,51 @@ async function fetchExtraEtfDirect(
   }
 }
 
+const US_BANK_FDIC_CERT_CLIENT: Record<string, number> = {
+  JPM: 628,
+  C: 7213,
+  GS: 33124,
+  STT: 14,
+  BAC: 3510,
+  WFC: 3511,
+  MS: 32992,
+  AXP: 27471,
+  SCHW: 57450,
+  USB: 6548,
+  PNC: 6384,
+  BK: 639,
+};
+
+async function fetchFdicBankDirectFallback(symbol: string): Promise<{
+  bankCet1RatioPct: number | null;
+  bankNetInterestMarginPct: number | null;
+  bankNplRatioPct: number | null;
+} | null> {
+  const cert = US_BANK_FDIC_CERT_CLIENT[symbol.trim().toUpperCase()];
+  if (!cert) return null;
+  try {
+    const resp = await fetch(
+      `https://api.fdic.gov/banks/financials?filters=CERT:${cert}&fields=REPDTE,NIMY,IDT1CER,NCLNLSR&sort_by=REPDTE&sort_order=DESC&limit=1`,
+      { credentials: 'omit' }
+    );
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as {
+      data?: Array<{ data?: { IDT1CER?: number; NIMY?: number; NCLNLSR?: number } }>;
+    };
+    const row = json.data?.[0]?.data;
+    if (!row) return null;
+    const toNum = (v: unknown, min: number, max: number): number | null =>
+      typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? Number(v.toFixed(2)) : null;
+    return {
+      bankCet1RatioPct: toNum(row.IDT1CER, 2, 45),
+      bankNetInterestMarginPct: toNum(row.NIMY, -2, 25),
+      bankNplRatioPct: toNum(row.NCLNLSR, 0, 35),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function enrichUsStockWithSecEdgar(
   f: SecurityFundamentals
 ): Promise<SecurityFundamentals> {
@@ -72,7 +117,11 @@ async function enrichUsStockWithSecEdgar(
     if (f.fcfMarginPct != null) params.set('fcfMargin', String(f.fcfMarginPct));
     const resp = await fetch(`/api/fundamentals?${params.toString()}`);
     const ct = resp.headers.get('content-type') || '';
-    if (!resp.ok || !ct.includes('json')) return f;
+    if (!resp.ok || !ct.includes('json')) {
+      // Static-host fallback: try direct CORS fetch to official US-FDIC API for US banks
+      const fdic = await fetchFdicBankDirectFallback(f.symbol);
+      return fdic ? { ...f, ...fdic } : f;
+    }
     const sec = (await resp.json()) as {
       sbcPctOfRevenue?: number | null;
       fcfMarginExSbcPct?: number | null;
@@ -83,6 +132,9 @@ async function enrichUsStockWithSecEdgar(
       saasRpoUsd?: number | null;
       saasRpoGrowthYoYPct?: number | null;
       saasDeferredRevGrowthYoYPct?: number | null;
+      bankCet1RatioPct?: number | null;
+      bankNetInterestMarginPct?: number | null;
+      bankNplRatioPct?: number | null;
     };
     const tce = sec.tangibleCommonEquityUsd;
     const bankRotcePct =
@@ -106,6 +158,9 @@ async function enrichUsStockWithSecEdgar(
       saasRpoUsd: sec.saasRpoUsd ?? f.saasRpoUsd ?? null,
       saasRpoGrowthYoYPct: sec.saasRpoGrowthYoYPct ?? f.saasRpoGrowthYoYPct ?? null,
       saasDeferredRevGrowthYoYPct: sec.saasDeferredRevGrowthYoYPct ?? f.saasDeferredRevGrowthYoYPct ?? null,
+      bankCet1RatioPct: sec.bankCet1RatioPct ?? f.bankCet1RatioPct ?? null,
+      bankNetInterestMarginPct: sec.bankNetInterestMarginPct ?? f.bankNetInterestMarginPct ?? null,
+      bankNplRatioPct: sec.bankNplRatioPct ?? f.bankNplRatioPct ?? null,
     };
   } catch {
     return f;

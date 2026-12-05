@@ -98,6 +98,53 @@ function cleanSearchName(name: string): string {
 
 let secTickerMapCache: Map<string, string> | null = null;
 
+/** Verified official US-FDIC CERT IDs for major US banks (free api.fdic.gov Call Report data) */
+const US_BANK_FDIC_CERT: Record<string, number> = {
+  JPM: 628, // JPMorgan Chase Bank, N.A.
+  C: 7213, // Citibank, N.A.
+  GS: 33124, // Goldman Sachs Bank USA
+  STT: 14, // State Street Bank and Trust Company
+  BAC: 3510, // Bank of America, N.A.
+  WFC: 3511, // Wells Fargo Bank, N.A.
+  MS: 32992, // Morgan Stanley Bank, N.A.
+  AXP: 27471, // American Express National Bank
+  SCHW: 57450, // Charles Schwab Bank
+  USB: 6548, // U.S. Bank N.A.
+  PNC: 6384, // PNC Bank, N.A.
+  BK: 639, // Bank of New York Mellon
+};
+
+async function fetchFdicBankRatios(ticker: string): Promise<{
+  bankCet1RatioPct: number | null;
+  bankNetInterestMarginPct: number | null;
+  bankNplRatioPct: number | null;
+}> {
+  const empty = { bankCet1RatioPct: null, bankNetInterestMarginPct: null, bankNplRatioPct: null };
+  const cert = US_BANK_FDIC_CERT[ticker.trim().toUpperCase()];
+  if (!cert) return empty;
+  try {
+    const resp = await fetch(
+      `https://api.fdic.gov/banks/financials?filters=CERT:${cert}&fields=REPDTE,NIMY,IDT1CER,NCLNLSR&sort_by=REPDTE&sort_order=DESC&limit=1`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!resp.ok) return empty;
+    const json = (await resp.json()) as {
+      data?: Array<{ data?: { IDT1CER?: number; NIMY?: number; NCLNLSR?: number } }>;
+    };
+    const row = json.data?.[0]?.data;
+    if (!row) return empty;
+    const toNum = (v: unknown, min: number, max: number): number | null =>
+      typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? Number(v.toFixed(2)) : null;
+    return {
+      bankCet1RatioPct: toNum(row.IDT1CER, 2, 45),
+      bankNetInterestMarginPct: toNum(row.NIMY, -2, 25),
+      bankNplRatioPct: toNum(row.NCLNLSR, 0, 35),
+    };
+  } catch {
+    return empty;
+  }
+}
+
 async function getSecCikForTicker(ticker: string): Promise<string | null> {
   const sym = ticker.trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '');
   if (!sym) return null;
@@ -143,6 +190,9 @@ async function fetchSecEdgarSbcAndDilution(
   saasRpoUsd: number | null;
   saasRpoGrowthYoYPct: number | null;
   saasDeferredRevGrowthYoYPct: number | null;
+  bankCet1RatioPct: number | null;
+  bankNetInterestMarginPct: number | null;
+  bankNplRatioPct: number | null;
 }> {
   const empty = {
     sbcPctOfRevenue: null,
@@ -154,10 +204,13 @@ async function fetchSecEdgarSbcAndDilution(
     saasRpoUsd: null,
     saasRpoGrowthYoYPct: null,
     saasDeferredRevGrowthYoYPct: null,
+    bankCet1RatioPct: null,
+    bankNetInterestMarginPct: null,
+    bankNplRatioPct: null,
   };
   try {
-    const cik = await getSecCikForTicker(ticker);
-    if (!cik) return empty;
+    const [cik, fdic] = await Promise.all([getSecCikForTicker(ticker), fetchFdicBankRatios(ticker)]);
+    if (!cik) return { ...empty, ...fdic };
 
     const resp = await fetch(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
       headers: {
@@ -329,6 +382,9 @@ async function fetchSecEdgarSbcAndDilution(
       saasRpoUsd: rpo.latestVal,
       saasRpoGrowthYoYPct: rpo.yoyPct,
       saasDeferredRevGrowthYoYPct: defRev.yoyPct,
+      bankCet1RatioPct: fdic.bankCet1RatioPct,
+      bankNetInterestMarginPct: fdic.bankNetInterestMarginPct,
+      bankNplRatioPct: fdic.bankNplRatioPct,
     };
   } catch {
     return empty;

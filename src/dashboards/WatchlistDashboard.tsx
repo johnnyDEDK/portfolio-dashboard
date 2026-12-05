@@ -50,8 +50,11 @@ import {
   type StockArchetypeProfile,
 } from '../domain/stockArchetype';
 import {
+  scoreBankCet1,
   scoreBankEfficiencyRatio,
   scoreBankLoanLossProvision,
+  scoreBankNim,
+  scoreBankNpl,
   scoreBankRotce,
   scoreBeta,
   scoreBollingerPctB,
@@ -2428,16 +2431,19 @@ function SecurityResearchSheet({
                 );
               })}
             </div>
-            {arch.dataGapCaveat && (
-              <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 px-3 py-1.5 text-[11px] text-slate-400 leading-snug flex items-start gap-2">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400/80 shrink-0 mt-0.5" />
-                <span>
-                  {archId === 'FINANCIAL' && f?.bankEfficiencyRatioPct != null
-                    ? 'SEC-EDGAR-Bankdaten aktiv (Cost-Income-Ratio, ROTCE, P/TBV & Kreditrisikovorsorge) — nur regulatorische CET1-Quote nicht im Feed.'
-                    : arch.dataGapCaveat}
-                </span>
-              </div>
-            )}
+            {arch.dataGapCaveat &&
+              !(archId === 'FINANCIAL' && f?.bankCet1RatioPct != null && f?.bankEfficiencyRatioPct != null) && (
+                <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 px-3 py-1.5 text-[11px] text-slate-400 leading-snug flex items-start gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400/80 shrink-0 mt-0.5" />
+                  <span>
+                    {archId === 'FINANCIAL' && f?.bankEfficiencyRatioPct != null
+                      ? 'SEC-EDGAR-Bankdaten aktiv (Cost-Income-Ratio, ROTCE, P/TBV & Kreditrisikovorsorge) — regulatorische CET1-Quote nur für FDIC-US-Banken verfügbar.'
+                      : archId === 'FINANCIAL' && f?.bankCet1RatioPct != null
+                      ? 'FDIC-Bankdaten aktiv (CET1-Quote, Nettozinsmarge & NPL).'
+                      : arch.dataGapCaveat}
+                  </span>
+                </div>
+              )}
           </div>
           )}
 
@@ -2815,6 +2821,40 @@ function SecurityResearchSheet({
                       }}
                     />
                   )}
+                  {!ev.isEtf &&
+                    archId === 'FINANCIAL' &&
+                    (f?.bankCet1RatioPct != null || f?.bankNetInterestMarginPct != null || f?.bankNplRatioPct != null) && (
+                      <MetricLine
+                        label="FDIC Bank: CET1 / NIM / NPL"
+                        value={
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <ColoredVal
+                              text={f?.bankCet1RatioPct != null ? `${fmtNum(f.bankCet1RatioPct, 1)}%` : '–'}
+                              score={scoreBankCet1(f?.bankCet1RatioPct)}
+                            />
+                            <span className="text-slate-600">/</span>
+                            <ColoredVal
+                              text={
+                                f?.bankNetInterestMarginPct != null
+                                  ? `${fmtNum(f.bankNetInterestMarginPct, 2)}%`
+                                  : '–'
+                              }
+                              score={scoreBankNim(f?.bankNetInterestMarginPct)}
+                            />
+                            <span className="text-slate-600">/</span>
+                            <ColoredVal
+                              text={f?.bankNplRatioPct != null ? `${fmtNum(f.bankNplRatioPct, 2)}%` : '–'}
+                              score={scoreBankNpl(f?.bankNplRatioPct)}
+                            />
+                          </span>
+                        }
+                        info={{
+                          title: 'Offizielle US-FDIC Bank-Kernquoten (Call Report)',
+                          body: 'Harte Kernkapitalquote (CET1), Nettozinsmarge (NIM) und notleidende Kredite (NPL % vom Kreditbuch) der US-Banktochter laut offizieller FDIC-Aufsichtsmeldung.',
+                          tip: 'Stark (grün): CET1 ≥ 13 %, NIM ≥ 2,8 %, NPL ≤ 0,8 %. Warnsignal (rot): CET1 < 9,5 % (Red Flag) oder NPL ≥ 2,5 %.',
+                        }}
+                      />
+                    )}
                   {!ev.isEtf &&
                     archId === 'FINANCIAL' &&
                     (f?.bankEfficiencyRatioPct != null || f?.bankRotcePct != null || f?.bankLoanLossProvisionPct != null) && (
