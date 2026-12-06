@@ -1,6 +1,7 @@
 import type { LiveEtfData } from './etfDataMapper';
 import type { SecurityFundamentals } from './fundamentalsMapper';
 import { classifySecurityLookThrough } from './lookthrough';
+import { computeRemainingBankLossPots } from './proAudit';
 import type { PortfolioSnapshot, SecurityHolding } from './types';
 import {
   evaluateWatchlist,
@@ -310,8 +311,10 @@ export function evaluatePortfolioHoldings(
     const remainingFsaEur =
       configuredFsaEur != null ? Math.max(0, configuredFsaEur - bank.impliedFsaUsed) : 0;
 
-    const bankExistingStockLoss = Math.max(0, -bank.realizedStockNet);
-    const bankExistingOtherLoss = Math.max(0, -bank.realizedOtherNet);
+    const {
+      remainingStockLossPot: bankExistingStockLoss,
+      remainingOtherLossPot: bankExistingOtherLoss,
+    } = computeRemainingBankLossPots(bank);
     const bankStockLosers = bank.openPositions
       .filter((p) => p.pot === 'Aktien-Topf' && p.unrealizedGain < -50)
       .sort((a, b) => a.unrealizedGain - b.unrealizedGain);
@@ -368,11 +371,25 @@ export function evaluatePortfolioHoldings(
     }
   }
 
-  // German § 20 Abs. 6 EStG loss-pot pools (portfolio-wide totals for summary & cross-bank comparison):
+  // German § 20 Abs. 6 EStG loss-pot pools (sum of ACTUAL remaining bank-level loss pots after bank-internal netting!):
   // - Aktien-Verlusttopf: ONLY offsettable against single-stock gains
   // - Sonstiger Verlusttopf: offsettable against ETFs, dividends, interest AND single-stock gains!
-  const existingStockLossPotEur = Math.max(0, -taxCockpit.ytdRealizedStockNet);
-  const existingOtherLossPotEur = Math.max(0, -taxCockpit.ytdRealizedOtherNet);
+  const existingStockLossPotEur =
+    currentYearBanks.length > 0
+      ? currentYearBanks.reduce((s, b) => s + computeRemainingBankLossPots(b).remainingStockLossPot, 0)
+      : Math.max(0, -taxCockpit.ytdRealizedStockNet);
+  const existingOtherLossPotEur =
+    currentYearBanks.length > 0
+      ? currentYearBanks.reduce((s, b) => s + computeRemainingBankLossPots(b).remainingOtherLossPot, 0)
+      : Math.max(
+          0,
+          -(
+            taxCockpit.ytdRealizedOtherNet +
+            taxCockpit.ytdDividendsTaxable +
+            taxCockpit.ytdInterestGross +
+            Math.max(0, taxCockpit.ytdRealizedStockNet)
+          )
+        );
   const harvestableStockLossEur = taxCockpit.totalHarvestableStockLoss;
   // Equity ETF losses enter Sonstiger Topf at 70% due to 30% Teilfreistellung
   const harvestableOtherLossTaxableEur = taxCockpit.totalHarvestableOtherLoss * 0.7;

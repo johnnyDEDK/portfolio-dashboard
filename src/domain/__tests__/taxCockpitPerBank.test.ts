@@ -2,15 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildPortfolioSnapshot } from '../engine';
-import { computeBankSellAdvice } from '../proAudit';
+import { computeBankSellAdvice, computeRemainingBankLossPots } from '../proAudit';
 import { evaluatePortfolioHoldings } from '../portfolioAdvisor';
 import type { PortfolioClient } from '../types';
 import { deduplicateSecurities, parsePortfolioBinary } from '../../parser/portfolioParser';
 
-const REAL_PORTFOLIO_PATH = path.resolve(
-  process.cwd(),
-  'PortfolioPerformance_binary.backup-after-open.backup-after-open.backup-after-open.portfolio'
-);
+function findRealPortfolioPath(): string | null {
+  const files = fs.readdirSync(process.cwd()).filter((f) => f.endsWith('.portfolio'));
+  return files.length > 0 ? path.resolve(process.cwd(), files[0]) : null;
+}
+const REAL_PORTFOLIO_PATH = findRealPortfolioPath();
 
 function makeSyntheticClient(): PortfolioClient {
   return {
@@ -155,12 +156,29 @@ describe('German Per-Bank Tax Cockpit (§ 20 & § 43a EStG)', () => {
   });
 
   it('satisfies cent-exact tax sum & per-depot FIFO share accounting identities on the real .portfolio file', () => {
-    if (!fs.existsSync(REAL_PORTFOLIO_PATH)) return;
+    if (!REAL_PORTFOLIO_PATH || !fs.existsSync(REAL_PORTFOLIO_PATH)) return;
     const buf = fs.readFileSync(REAL_PORTFOLIO_PATH);
     const client = deduplicateSecurities(parsePortfolioBinary(new Uint8Array(buf)));
     const snap = buildPortfolioSnapshot(client);
     const tax = snap.getProAudit().tax;
     const curYear = tax.yearlyBreakdowns[tax.taxYear];
+
+    // Regression: § 20 Abs. 6 S. 4 EStG — Sonstiger Verlust (-689 €) is automatically offset
+    // against positive Aktiengewinne (+3,026 €) & dividends at the SAME bank -> 0 € remaining loss pot!
+    const netted = computeRemainingBankLossPots({
+      dividendsTaxable: 530,
+      interestGross: 0,
+      realizedStockNet: 3026,
+      realizedOtherNet: -689,
+    });
+    expect(netted.remainingStockLossPot).toBe(0);
+    expect(netted.remainingOtherLossPot).toBe(0);
+
+    // On the real portfolio file, Consorsbank has net positive taxable income in 2026 -> no false Dec-15 cert alert!
+    const realConsors = curYear.banks.find((b) => b.name.toLowerCase().includes('consors'));
+    if (realConsors && realConsors.realizedStockNet > 0 && realConsors.taxableIncomeEstimate > 0) {
+      expect(realConsors.suggestions.some((s) => s.kind === 'CROSS_BANK_CERT_DEC15')).toBe(false);
+    }
 
     // Accounting identity 1: sum of taxes paid across all banks === ytdTaxesPaid to the cent
     const sumBankTaxes = curYear.banks.reduce((s, b) => s + b.taxesPaid, 0);

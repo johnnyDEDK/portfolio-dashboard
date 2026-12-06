@@ -656,6 +656,25 @@ function computeSleeveComparison(
 const DE_ABGELTUNG_RATE = 0.26375;
 
 /**
+ * Exact remaining (un-offset) German loss pots at a single bank per § 20 Abs. 6 EStG:
+ * - Aktien-Verlusttopf: can ONLY be offset against stock gains within the same bank.
+ * - Sonstiger Verlusttopf: automatically offset against dividends, interest, ETF gains
+ *   AND positive stock gains within the same bank!
+ */
+export function computeRemainingBankLossPots(
+  bank: Pick<
+    BankTaxEntityBreakdown,
+    'dividendsTaxable' | 'interestGross' | 'realizedStockNet' | 'realizedOtherNet'
+  >
+): { remainingStockLossPot: number; remainingOtherLossPot: number } {
+  const remainingStockLossPot = Math.max(0, -bank.realizedStockNet);
+  const otherOffsets =
+    bank.dividendsTaxable + bank.interestGross + Math.max(0, bank.realizedStockNet);
+  const remainingOtherLossPot = Math.max(0, -(bank.realizedOtherNet + otherOffsets));
+  return { remainingStockLossPot, remainingOtherLossPot };
+}
+
+/**
  * Pure German tax advisor helper (§ 43a Abs. 3 & § 20 Abs. 6/9 EStG):
  * Computes concrete bank-specific sell/trim/FSA/Dec-15 loss-certificate suggestions for one bank entity,
  * optionally using the user's configured Freistellungsauftrag (FSA) for that bank.
@@ -778,17 +797,24 @@ export function computeBankSellAdvice(
   }
 
   // 3) Cross-Bank Loss Certificate Hint (Deadline Dec 15!)
-  const hasRealizedLossHere = bank.realizedStockNet <= -80 || bank.realizedOtherNet <= -80;
+  // Only trigger if a REAL un-offset loss pot remains at this bank after bank-internal § 20 Abs. 6 EStG netting!
+  const { remainingStockLossPot, remainingOtherLossPot } = computeRemainingBankLossPots(bank);
+  const hasRealizedLossHere = remainingStockLossPot >= 80 || remainingOtherLossPot >= 80;
   const otherTaxPayingBank = allBanks.find(
     (b) => b.entityId !== bank.entityId && b.taxesPaid >= 50
   );
   if (hasRealizedLossHere && otherTaxPayingBank) {
+    const potParts: string[] = [];
+    if (remainingStockLossPot >= 80) {
+      potParts.push(`Aktien-Verlusttopf ${Math.round(remainingStockLossPot).toLocaleString('de-DE')} €`);
+    }
+    if (remainingOtherLossPot >= 80) {
+      potParts.push(`Sonst. Verlusttopf ${Math.round(remainingOtherLossPot).toLocaleString('de-DE')} €`);
+    }
     out.push({
       kind: 'CROSS_BANK_CERT_DEC15',
       title: 'Frist 15.12.: Verlustbescheinigung prüfen',
-      detail: `Bei ${bank.name} liegt ein realisierter Verlusttopf (Aktien ${Math.round(
-        bank.realizedStockNet
-      )} € · Sonst. ${Math.round(bank.realizedOtherNet)} €), während ${
+      detail: `Bei ${bank.name} verbleibt ein offener Verlusttopf (${potParts.join(' · ')}), während ${
         otherTaxPayingBank.name
       } bereits ${Math.round(
         otherTaxPayingBank.taxesPaid
@@ -1158,9 +1184,10 @@ function computeGermanTaxReport(
       for (const b of banks) {
         b.suggestions = computeBankSellAdvice(b, null, banks);
       }
-      const lossBanks = banks.filter(
-        (b) => b.realizedStockNet <= -80 || b.realizedOtherNet <= -80
-      );
+      const lossBanks = banks.filter((b) => {
+        const { remainingStockLossPot, remainingOtherLossPot } = computeRemainingBankLossPots(b);
+        return remainingStockLossPot >= 80 || remainingOtherLossPot >= 80;
+      });
       const taxBanks = banks.filter((b) => b.taxesPaid >= 50);
       for (const lb of lossBanks) {
         const otherTaxBank = taxBanks.find((tb) => tb.entityId !== lb.entityId);
