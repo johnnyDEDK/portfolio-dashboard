@@ -22,6 +22,27 @@ export type HoldingTaxClass =
   | 'BOND_OR_COMMODITY'
   | 'CRYPTO';
 
+export interface HoldingBankTaxContext {
+  /** All bank/depot names holding this security */
+  depotNames: string[];
+  /** Primary bank/depot holding the largest share of this security */
+  primaryBankName: string;
+  /** User-configured FSA for this bank (null if not set in Tax Cockpit) */
+  bankConfiguredFsaEur: number | null;
+  /** Implied FSA already consumed at this bank YTD */
+  bankImpliedFsaUsedEur: number;
+  /** Remaining tax-free FSA buffer at this bank (EUR, >= 0) */
+  bankRemainingFsaEur: number;
+  /** Market value (EUR) of this holding trimmable 100% tax-free via THIS bank's remaining FSA */
+  taxFreeTrimViaFsaEur: number;
+  /** Bank-internal matching loss pot (automatic bank offset without Anlage KAP) */
+  sameBankLossPotEur: number;
+  /** Matching loss pot at OTHER banks (requires Verlustbescheinigung by Dec 15!) */
+  crossBankLossPotEur: number;
+  /** True when the offsetting loss pot is only at a DIFFERENT bank (Dec-15 deadline applies) */
+  requiresCrossBankCertDec15: boolean;
+}
+
 export interface HoldingTaxImpact {
   taxClass: HoldingTaxClass;
   taxClassLabel: string;
@@ -39,16 +60,18 @@ export interface HoldingTaxImpact {
    *   hurdle = taxDrag / (1 - taxDrag)
    */
   reinvestmentHurdlePct: number;
-  /** Matching German loss pot available (YTD realized + open harvestable losses in compatible pot) */
+  /** Matching German loss pot available at THIS bank (YTD realized + open harvestable losses in compatible pot) */
   availableLossPotOffsetEur: number;
-  /** Estimated tax on full sale AFTER offsetting available matching loss pot */
+  /** Estimated tax on full sale AFTER offsetting THIS bank's matching loss pot + remaining FSA */
   taxAfterLossPotEur: number;
-  /** Direct EUR tax savings achievable by pairing sale with matching loss pot */
+  /** Direct EUR tax savings achievable at THIS bank via matching loss pot + remaining FSA */
   taxSavingsViaLossPotEur: number;
-  /** Market value (EUR) of this winning position that can be trimmed 100% tax-free via matching loss pot */
+  /** Market value (EUR) of this winning position that can be trimmed 100% tax-free at THIS bank (loss pot + FSA) */
   taxFreeTrimValueEur: number;
-  /** Concrete German tax-optimization advice tailored to this position & depot loss pots */
+  /** Concrete German tax-optimization advice tailored to this position, its bank silo & FSA */
   taxOptimizationTip: string | null;
+  /** Per-bank / per-depot German tax silo context (§ 43a Abs. 3 EStG) */
+  bankTaxContext?: HoldingBankTaxContext;
   /** Crypto § 23 EStG fields (only populated for crypto holdings) */
   cryptoTaxFreeSharePct?: number;
   cryptoNextUnlockDate?: string | null;
@@ -75,12 +98,18 @@ export interface PortfolioTaxOptimizationSummary {
   /** Concrete pair-trade suggestion (harvest losers to tax-free trim an overweight/weak winner) */
   suggestedPairTrade: {
     winnerName: string;
+    winnerBankName?: string;
     winnerWeightPct: number;
     taxFreeTrimValueEur: number;
     taxSavedEur: number;
     potLabel: string;
     loserNames: string[];
+    requiresDec15Cert?: boolean;
   } | null;
+  /** Remaining configured FSA across banks that can still be used tax-free this year */
+  totalRemainingFsaEur: number;
+  /** Banks that have realized losses while another bank has taxable gains (Dec-15 Verlustbescheinigung needed) */
+  crossBankDec15AlertBanks: string[];
 }
 
 export interface HoldingResearchEvaluation extends WatchlistEvaluation {
@@ -222,7 +251,8 @@ function classifyHoldingTax(
 export function evaluatePortfolioHoldings(
   snapshot: PortfolioSnapshot,
   fundamentalsMap: Record<string, SecurityFundamentals>,
-  liveEtfCache?: Record<string, LiveEtfData>
+  liveEtfCache?: Record<string, LiveEtfData>,
+  userFsaByBank?: Record<string, number>
 ): {
   evaluations: HoldingResearchEvaluation[];
   summary: PortfolioResearchSummary;
@@ -233,14 +263,112 @@ export function evaluatePortfolioHoldings(
   const totalPortfolioValue = Math.max(1, perfAll.totalValue);
   const totalSecuritiesValue = Math.max(1, perfAll.securitiesValue);
 
-  // Pull exact German Tax Cockpit data (YTD realized pots, open Tax-Loss Harvesting pots & § 23 EStG crypto lots)
+  // Pull exact German Tax Cockpit data (YTD realized pots, per-bank silos, open Tax-Loss Harvesting & § 23 EStG crypto lots)
   const proAudit = snapshot.getProAudit();
   const taxCockpit = proAudit.tax;
   const cryptoTaxByUuid = new Map(
     taxCockpit.cryptoHoldings.map((c) => [c.securityUuid, c])
   );
 
-  // German § 20 Abs. 6 EStG loss-pot pools:
+  // Current-year per-bank German tax silos (§ 43a Abs. 3 EStG)
+  const currentYearSummary = taxCockpit.yearlyBreakdowns?.[taxCockpit.taxYear];
+  const currentYearBanks = currentYearSummary?.banks ?? [];
+  const depotBanks = currentYearBanks.filter((b) => b.depotNames.length > 0);
+
+  interface BankPoolInfo {
+    id: string;
+    name: string;
+    configuredFsaEur: number | null;
+    impliedFsaUsedEur: number;
+    remainingFsaEur: number;
+    stockLossPotEur: number;
+    otherLossPotEur: number;
+    combinedPotForStocksEur: number;
+    realizedStockGainEur: number;
+    realizedLossTotalEur: number;
+    taxableIncomeEur: number;
+    topStockLossNames: string[];
+    topOtherLossNames: string[];
+  }
+
+  const bankPoolById = new Map<string, BankPoolInfo>();
+  const banksForSecurity = new Map<string, Array<{ bankId: string; marketValue: number }>>();
+
+  for (const bank of currentYearBanks) {
+    const rawUserFsa = userFsaByBank?.[bank.entityId];
+    let configuredFsaEur: number | null =
+      rawUserFsa != null && Number.isFinite(rawUserFsa) && rawUserFsa >= 0 ? rawUserFsa : null;
+    // If user hasn't configured per-bank FSA yet and there is only 1 depot bank, default to 1,000 € single-filer FSA
+    if (
+      configuredFsaEur == null &&
+      depotBanks.length === 1 &&
+      bank.depotNames.length > 0 &&
+      (!userFsaByBank || Object.keys(userFsaByBank).length === 0)
+    ) {
+      configuredFsaEur = 1000;
+    }
+    const remainingFsaEur =
+      configuredFsaEur != null ? Math.max(0, configuredFsaEur - bank.impliedFsaUsed) : 0;
+
+    const bankExistingStockLoss = Math.max(0, -bank.realizedStockNet);
+    const bankExistingOtherLoss = Math.max(0, -bank.realizedOtherNet);
+    const bankStockLosers = bank.openPositions
+      .filter((p) => p.pot === 'Aktien-Topf' && p.unrealizedGain < -50)
+      .sort((a, b) => a.unrealizedGain - b.unrealizedGain);
+    const bankOtherLosers = bank.openPositions
+      .filter((p) => p.pot === 'Sonstiger Topf (ETF)' && p.unrealizedGain < -50)
+      .sort((a, b) => a.unrealizedGain - b.unrealizedGain);
+
+    const bankHarvestableStockLoss = bankStockLosers.reduce((s, p) => s + Math.abs(p.unrealizedGain), 0);
+    const bankHarvestableOtherLossTaxable = bankOtherLosers.reduce(
+      (s, p) => s + Math.abs(p.unrealizedGain) * p.tfsFactor,
+      0
+    );
+
+    const stockLossPotEur = bankExistingStockLoss + bankHarvestableStockLoss;
+    const otherLossPotEur = bankExistingOtherLoss + bankHarvestableOtherLossTaxable;
+
+    bankPoolById.set(bank.entityId, {
+      id: bank.entityId,
+      name: bank.name,
+      configuredFsaEur,
+      impliedFsaUsedEur: bank.impliedFsaUsed,
+      remainingFsaEur,
+      stockLossPotEur,
+      otherLossPotEur,
+      combinedPotForStocksEur: stockLossPotEur + otherLossPotEur,
+      realizedStockGainEur: Math.max(0, bank.realizedStockNet),
+      realizedLossTotalEur: bankExistingStockLoss + bankExistingOtherLoss,
+      taxableIncomeEur: bank.taxableIncomeEstimate,
+      topStockLossNames: bankStockLosers.slice(0, 3).map((p) => p.name),
+      topOtherLossNames: bankOtherLosers.slice(0, 3).map((p) => p.name),
+    });
+
+    for (const pos of bank.openPositions) {
+      const list = banksForSecurity.get(pos.securityUuid) ?? [];
+      list.push({ bankId: bank.entityId, marketValue: pos.marketValue });
+      banksForSecurity.set(pos.securityUuid, list);
+    }
+  }
+
+  // Detect banks that need a Dec-15 Verlustbescheinigung (realized loss at bank A, taxable gains/tax at bank B)
+  const crossBankDec15AlertBanks: string[] = [];
+  const totalRemainingFsaEur = Array.from(bankPoolById.values()).reduce(
+    (s, b) => s + b.remainingFsaEur,
+    0
+  );
+  for (const bank of bankPoolById.values()) {
+    if (bank.realizedLossTotalEur >= 100) {
+      const hasOtherBankWithGains = Array.from(bankPoolById.values()).some(
+        (other) => other.id !== bank.id && other.taxableIncomeEur >= 200
+      );
+      if (hasOtherBankWithGains) {
+        crossBankDec15AlertBanks.push(bank.name);
+      }
+    }
+  }
+
+  // German § 20 Abs. 6 EStG loss-pot pools (portfolio-wide totals for summary & cross-bank comparison):
   // - Aktien-Verlusttopf: ONLY offsettable against single-stock gains
   // - Sonstiger Verlusttopf: offsettable against ETFs, dividends, interest AND single-stock gains!
   const existingStockLossPotEur = Math.max(0, -taxCockpit.ytdRealizedStockNet);
@@ -330,86 +458,197 @@ export function evaluatePortfolioHoldings(
     const taxFrac = Math.min(0.49, taxDragPctOfValue / 100);
     const reinvestmentHurdlePct = taxFrac > 0 ? (taxFrac / (1 - taxFrac)) * 100 : 0;
 
-    // Matching loss-pot offset for THIS position (strictly obeying § 20 Abs. 6 EStG!)
+    // Matching loss-pot & remaining-FSA offset for THIS position (strictly obeying § 43a Abs. 3 & § 20 Abs. 6 EStG!)
     // Taxable gain entering German tax base = unrealizedGain * tfsFactor (1.0 for stocks, 0.7 for equity ETFs)
     const taxableGainEur = !isCrypto && holding.unrealizedGain > 0 ? holding.unrealizedGain * tfsFactor : 0;
-    let availableLossPotOffsetEur = 0;
-    if (!isCrypto && taxableGainEur > 0) {
-      availableLossPotOffsetEur =
-        taxClassInfo.taxClass === 'STOCK'
-          ? totalCombinedPotForStocksEur
-          : totalOtherPotPoolEur;
+    const secBankEntries = (banksForSecurity.get(holding.security.uuid) ?? []).sort(
+      (a, b) => b.marketValue - a.marketValue
+    );
+    const holdingBanks = secBankEntries
+      .map((entry) => bankPoolById.get(entry.bankId))
+      .filter((b): b is BankPoolInfo => b != null);
+    const primaryBank = holdingBanks[0] ?? null;
+
+    let sameBankLossPotEur = 0;
+    let crossBankLossPotEur = 0;
+    let bankRemainingFsaEur = 0;
+    let sameBankLossNames: string[] = [];
+
+    if (!isCrypto) {
+      if (holdingBanks.length > 0) {
+        const holdingBankIds = new Set(holdingBanks.map((b) => b.id));
+        bankRemainingFsaEur = holdingBanks.reduce((s, b) => s + b.remainingFsaEur, 0);
+        sameBankLossPotEur = holdingBanks.reduce(
+          (s, b) =>
+            s + (taxClassInfo.taxClass === 'STOCK' ? b.combinedPotForStocksEur : b.otherLossPotEur),
+          0
+        );
+        crossBankLossPotEur = Array.from(bankPoolById.values())
+          .filter((b) => !holdingBankIds.has(b.id))
+          .reduce(
+            (s, b) =>
+              s + (taxClassInfo.taxClass === 'STOCK' ? b.combinedPotForStocksEur : b.otherLossPotEur),
+            0
+          );
+        sameBankLossNames = Array.from(
+          new Set(
+            holdingBanks.flatMap((b) =>
+              taxClassInfo.taxClass === 'STOCK'
+                ? [...b.topStockLossNames, ...b.topOtherLossNames]
+                : b.topOtherLossNames
+            )
+          )
+        ).slice(0, 3);
+      } else {
+        // Fallback when no portfolio mapping is available
+        sameBankLossPotEur =
+          taxClassInfo.taxClass === 'STOCK' ? totalCombinedPotForStocksEur : totalOtherPotPoolEur;
+        sameBankLossNames =
+          taxClassInfo.taxClass === 'STOCK' ? topStockLossNames : topOtherLossNames;
+      }
     }
 
-    const offsetUsedEur = Math.min(taxableGainEur, availableLossPotOffsetEur);
+    const availableLossPotOffsetEur = !isCrypto && taxableGainEur > 0 ? sameBankLossPotEur : 0;
+    const directBankOffsetPoolEur =
+      !isCrypto && taxableGainEur > 0 ? sameBankLossPotEur + bankRemainingFsaEur : 0;
+
+    const offsetUsedEur = Math.min(taxableGainEur, directBankOffsetPoolEur);
     const taxAfterLossPotEur =
       !isCrypto && taxableGainEur > 0
         ? Math.max(0, taxableGainEur - offsetUsedEur) * DE_ABGELTUNG_WITH_SOLI
         : estimatedTaxOnFullSaleEur;
     const taxSavingsViaLossPotEur = Math.max(0, estimatedTaxOnFullSaleEur - taxAfterLossPotEur);
 
-    // Exact EUR market value of THIS winning holding trimmable at 0 € tax using the matching loss pot
+    // Exact EUR market value of THIS winning holding trimmable at 0 € tax at THIS bank (same-bank loss pot + remaining FSA)
     let taxFreeTrimValueEur = 0;
-    if (!isCrypto && taxableGainEur > 1 && availableLossPotOffsetEur > 50) {
+    let taxFreeTrimViaFsaEur = 0;
+    if (!isCrypto && taxableGainEur > 1) {
       const taxableGainPerEurValue = taxableGainEur / Math.max(1, holding.marketValue);
       if (taxableGainPerEurValue > 0.005) {
-        taxFreeTrimValueEur = Math.min(
-          holding.marketValue,
-          availableLossPotOffsetEur / taxableGainPerEurValue
-        );
+        if (bankRemainingFsaEur >= 30) {
+          taxFreeTrimViaFsaEur = Math.min(
+            holding.marketValue,
+            bankRemainingFsaEur / taxableGainPerEurValue
+          );
+        }
+        if (directBankOffsetPoolEur >= 50) {
+          taxFreeTrimValueEur = Math.min(
+            holding.marketValue,
+            directBankOffsetPoolEur / taxableGainPerEurValue
+          );
+        }
       }
     }
 
-    // Build tailored German tax optimization tip for THIS individual position
+    const requiresCrossBankCertDec15 =
+      !isCrypto &&
+      taxableGainEur > 100 &&
+      sameBankLossPotEur < 50 &&
+      bankRemainingFsaEur < 50 &&
+      crossBankLossPotEur >= 100;
+
+    const bankTaxContext: HoldingBankTaxContext | undefined = primaryBank
+      ? {
+          depotNames: holdingBanks.map((b) => b.name),
+          primaryBankName: primaryBank.name,
+          bankConfiguredFsaEur: primaryBank.configuredFsaEur,
+          bankImpliedFsaUsedEur: primaryBank.impliedFsaUsedEur,
+          bankRemainingFsaEur,
+          taxFreeTrimViaFsaEur,
+          sameBankLossPotEur,
+          crossBankLossPotEur,
+          requiresCrossBankCertDec15,
+        }
+      : undefined;
+
+    // Build tailored German tax optimization tip for THIS individual position (bank-silo & FSA aware!)
     let taxOptimizationTip: string | null = null;
+    const bankLabel = primaryBank ? ` bei ${primaryBank.name}` : '';
     if (!isCrypto && holding.unrealizedGain < -50) {
       if (taxClassInfo.taxClass === 'STOCK') {
-        const ytdStockGain = Math.max(0, taxCockpit.ytdRealizedStockNet);
-        if (ytdStockGain >= 100) {
-          const refund = Math.min(ytdStockGain, Math.abs(holding.unrealizedGain)) * DE_ABGELTUNG_WITH_SOLI;
-          taxOptimizationTip = `Aktien-Verlusttopf nutzen: Verlust von ${Math.round(
+        const bankYtdStockGain = primaryBank ? primaryBank.realizedStockGainEur : Math.max(0, taxCockpit.ytdRealizedStockNet);
+        if (bankYtdStockGain >= 100) {
+          const refund = Math.min(bankYtdStockGain, Math.abs(holding.unrealizedGain)) * DE_ABGELTUNG_WITH_SOLI;
+          taxOptimizationTip = `Aktien-Verlusttopf${bankLabel}: Verlust von ${Math.round(
             Math.abs(holding.unrealizedGain)
           ).toLocaleString('de-DE')} € holt bis zu ~${Math.round(refund).toLocaleString(
             'de-DE'
-          )} € bereits gezahlte Aktien-Steuer YTD zurück oder ermöglicht steuerfreies Trimmen bei Gewinnern.`;
-        } else if (topStockWinnerHolding) {
-          const winnerGainFrac = Math.max(
-            0.05,
-            topStockWinnerHolding.unrealizedGain / Math.max(1, topStockWinnerHolding.marketValue)
-          );
-          const trimVal = Math.min(
-            topStockWinnerHolding.marketValue,
-            Math.abs(holding.unrealizedGain) / winnerGainFrac
-          );
-          taxOptimizationTip = `Aktien-Verlusttopf-Hebel: Realisierung (~${Math.round(
-            taxLossCreditEur
-          ).toLocaleString('de-DE')} € Steuervorteil) ermöglicht einen steuerfreien Teilverkauf von bis zu ~${Math.round(
-            trimVal
-          ).toLocaleString('de-DE')} € bei ${topStockWinnerHolding.security.name} (nur Aktien gegen Aktien!).`;
+          )} € bereits gezahlte Aktien-Steuer direkt zurück.`;
+        } else if (primaryBank) {
+          // Prefer a winning stock in the SAME bank!
+          const sameBankWinner = currentYearBanks
+            .find((b) => b.entityId === primaryBank.id)
+            ?.openPositions.filter((p) => p.pot === 'Aktien-Topf' && p.unrealizedGain > 300)
+            .sort((a, b) => b.marketValue - a.marketValue)[0];
+          if (sameBankWinner) {
+            const winnerGainFrac = Math.max(
+              0.05,
+              sameBankWinner.unrealizedGain / Math.max(1, sameBankWinner.marketValue)
+            );
+            const trimVal = Math.min(
+              sameBankWinner.marketValue,
+              Math.abs(holding.unrealizedGain) / winnerGainFrac
+            );
+            taxOptimizationTip = `Aktien-Verlusttopf (bank-internes Tax-Loss Harvesting${bankLabel}): Realisierung (~${Math.round(
+              taxLossCreditEur
+            ).toLocaleString('de-DE')} € Steuervorteil) ermöglicht einen sofort steuerfreien Teilverkauf von bis zu ~${Math.round(
+              trimVal
+            ).toLocaleString('de-DE')} € bei ${sameBankWinner.name} (selbes Depot, ohne Verlustbescheinigung).`;
+          } else if (topStockWinnerHolding) {
+            taxOptimizationTip = `Aktien-Verlusttopf${bankLabel} (~${Math.round(
+              taxLossCreditEur
+            ).toLocaleString('de-DE')} € Steuervorteil): Für Verrechnung mit Gewinnen bei einer anderen Bank (z. B. ${topStockWinnerHolding.security.name}) ist bis zum 15.12. eine Verlustbescheinigung nötig.`;
+          } else {
+            taxOptimizationTip = `Aktien-Verlusttopf${bankLabel}: Realisierung sichert ~${Math.round(
+              taxLossCreditEur
+            ).toLocaleString('de-DE')} € Steuervorteil für zukünftige Aktiengewinne.`;
+          }
         } else {
           taxOptimizationTip = `Aktien-Verlusttopf: Realisierung sichert ~${Math.round(
             taxLossCreditEur
           ).toLocaleString('de-DE')} € Steuervorteil für zukünftige Aktiengewinne.`;
         }
       } else {
-        taxOptimizationTip = `Sonstiger Verlusttopf (ETF): Realisierung (~${Math.round(
+        taxOptimizationTip = `Sonstiger Verlusttopf (ETF)${bankLabel}: Realisierung (~${Math.round(
           taxLossCreditEur
-        ).toLocaleString('de-DE')} € Steuervorteil nach TFS) ist direkt verrechenbar mit Dividenden, Zinsen, ETF- & Aktiengewinnen.`;
+        ).toLocaleString('de-DE')} € Steuervorteil nach TFS) ist direkt${bankLabel} verrechenbar mit Dividenden, Zinsen, ETF- & Aktiengewinnen.`;
       }
-    } else if (!isCrypto && taxSavingsViaLossPotEur >= 50 && taxFreeTrimValueEur >= 200) {
+    } else if (!isCrypto && taxSavingsViaLossPotEur >= 30 && taxFreeTrimValueEur >= 150) {
+      const hasFsaPart = bankRemainingFsaEur >= 30 && taxFreeTrimViaFsaEur >= 100;
+      const hasPotPart = sameBankLossPotEur >= 50;
       const potSrc =
-        taxClassInfo.taxClass === 'STOCK'
-          ? topStockLossNames.length > 0
-            ? `z. B. ${topStockLossNames.slice(0, 2).join(', ')}`
-            : 'Aktien-Verlusttopf'
-          : topOtherLossNames.length > 0
-          ? `z. B. ${topOtherLossNames.slice(0, 2).join(', ')}`
+        sameBankLossNames.length > 0
+          ? `z. B. ${sameBankLossNames.slice(0, 2).join(', ')}`
+          : taxClassInfo.taxClass === 'STOCK'
+          ? 'Aktien-Verlusttopf'
           : 'Sonstiger Verlusttopf';
-      taxOptimizationTip = `Verlusttopf-Verrechnung (${potSrc}): Bis zu ${Math.round(
-        taxFreeTrimValueEur
-      ).toLocaleString('de-DE')} € dieser Position lassen sich aktuell komplett steuerfrei verkaufen/trimmen (Steuerersparnis ~${Math.round(
-        taxSavingsViaLossPotEur
-      ).toLocaleString('de-DE')} €).`;
+      if (hasFsaPart && hasPotPart) {
+        taxOptimizationTip = `Steuerfrei${bankLabel} (Rest-FSA ~${Math.round(
+          bankRemainingFsaEur
+        ).toLocaleString('de-DE')} € + Verlusttopf ${potSrc}): Bis zu ${Math.round(
+          taxFreeTrimValueEur
+        ).toLocaleString('de-DE')} € lassen sich aktuell komplett steuerfrei verkaufen/trimmen (Steuerersparnis ~${Math.round(
+          taxSavingsViaLossPotEur
+        ).toLocaleString('de-DE')} €).`;
+      } else if (hasFsaPart) {
+        taxOptimizationTip = `Rest-FSA${bankLabel} (~${Math.round(
+          bankRemainingFsaEur
+        ).toLocaleString('de-DE')} € frei): Bis zu ${Math.round(
+          taxFreeTrimViaFsaEur
+        ).toLocaleString('de-DE')} € dieser Position lassen sich aktuell komplett steuerfrei verkaufen/rebalancen (Steuerersparnis ~${Math.round(
+          taxSavingsViaLossPotEur
+        ).toLocaleString('de-DE')} €).`;
+      } else {
+        taxOptimizationTip = `Bank-interner Verlusttopf${bankLabel} (${potSrc}): Bis zu ${Math.round(
+          taxFreeTrimValueEur
+        ).toLocaleString('de-DE')} € dieser Position lassen sich aktuell komplett steuerfrei verkaufen/trimmen (Steuerersparnis ~${Math.round(
+          taxSavingsViaLossPotEur
+        ).toLocaleString('de-DE')} €).`;
+      }
+    } else if (requiresCrossBankCertDec15) {
+      taxOptimizationTip = `Bank-Silo-Hinweis (§ 43a EStG): Im Depot${bankLabel} liegt kein Verlusttopf/Rest-FSA. Bei einer anderen Bank existieren zwar ~${Math.round(
+        crossBankLossPotEur
+      ).toLocaleString('de-DE')} € passende Verluste — eine Verrechnung klappt aber nur per Verlustbescheinigung (Antrag bis 15.12.) über die Anlage KAP.`;
     } else if (isCrypto && cryptoDaysToNextUnlock != null && cryptoDaysToNextUnlock <= 90) {
       taxOptimizationTip = `§ 23 EStG Countdown: Nächste Krypto-Tranche wird in ${cryptoDaysToNextUnlock} Tagen (${cryptoNextUnlockDate}) zu 100 % steuerfrei — Verkauf unbedingt aufschieben!`;
     } else if (isCrypto && (cryptoTaxFreeSharePct ?? 0) >= 99) {
@@ -434,6 +673,7 @@ export function evaluatePortfolioHoldings(
       taxSavingsViaLossPotEur,
       taxFreeTrimValueEur,
       taxOptimizationTip,
+      bankTaxContext,
       cryptoTaxFreeSharePct,
       cryptoNextUnlockDate,
       cryptoDaysToNextUnlock,
@@ -715,7 +955,7 @@ export function evaluatePortfolioHoldings(
       : 0;
   const immediateYtdRefundPotentialEur = ytdStockRefund + ytdOtherRefund;
 
-  // Best tax-neutral pair trade: pair overweight/trim/tax-locked winner with matching loss pot!
+  // Best tax-neutral pair trade: pair overweight/trim/tax-locked winner with SAME-BANK loss pot / remaining FSA!
   const pairWinnerCandidate =
     evaluations.find(
       (e) =>
@@ -728,23 +968,37 @@ export function evaluatePortfolioHoldings(
     evaluations.find((e) => e.taxImpact.taxFreeTrimValueEur >= 500) ??
     null;
 
+  const pairBankCtx = pairWinnerCandidate?.taxImpact.bankTaxContext;
+  const pairBankPool = pairBankCtx
+    ? Array.from(bankPoolById.values()).find((b) => b.name === pairBankCtx.primaryBankName)
+    : undefined;
+
   const suggestedPairTrade: PortfolioTaxOptimizationSummary['suggestedPairTrade'] =
-    pairWinnerCandidate && pairWinnerCandidate.taxImpact.taxSavingsViaLossPotEur >= 50
+    pairWinnerCandidate && pairWinnerCandidate.taxImpact.taxSavingsViaLossPotEur >= 40
       ? {
           winnerName: pairWinnerCandidate.security.name,
+          winnerBankName: pairBankCtx?.primaryBankName,
           winnerWeightPct: pairWinnerCandidate.portfolioWeightPct,
           taxFreeTrimValueEur: pairWinnerCandidate.taxImpact.taxFreeTrimValueEur,
           taxSavedEur: pairWinnerCandidate.taxImpact.taxSavingsViaLossPotEur,
           potLabel:
-            pairWinnerCandidate.taxImpact.taxClass === 'STOCK'
-              ? 'Aktien-Verlusttopf'
-              : 'Sonstiger Verlusttopf',
-          loserNames:
-            pairWinnerCandidate.taxImpact.taxClass === 'STOCK'
-              ? topStockLossNames.length > 0
-                ? topStockLossNames
-                : topOtherLossNames
-              : topOtherLossNames,
+            (pairBankCtx?.sameBankLossPotEur ?? 0) < 50 && (pairBankCtx?.bankRemainingFsaEur ?? 0) >= 30
+              ? `Rest-FSA${pairBankCtx ? ` (${pairBankCtx.primaryBankName})` : ''}`
+              : pairWinnerCandidate.taxImpact.taxClass === 'STOCK'
+              ? `Aktien-Verlusttopf${pairBankCtx ? ` (${pairBankCtx.primaryBankName})` : ''}`
+              : `Sonstiger Verlusttopf${pairBankCtx ? ` (${pairBankCtx.primaryBankName})` : ''}`,
+          loserNames: pairBankPool
+            ? pairWinnerCandidate.taxImpact.taxClass === 'STOCK'
+              ? pairBankPool.topStockLossNames.length > 0
+                ? pairBankPool.topStockLossNames
+                : pairBankPool.topOtherLossNames
+              : pairBankPool.topOtherLossNames
+            : pairWinnerCandidate.taxImpact.taxClass === 'STOCK'
+            ? topStockLossNames.length > 0
+              ? topStockLossNames
+              : topOtherLossNames
+            : topOtherLossNames,
+          requiresDec15Cert: false,
         }
       : null;
 
@@ -759,14 +1013,28 @@ export function evaluatePortfolioHoldings(
     topStockLossNames,
     topOtherLossNames,
     suggestedPairTrade,
+    totalRemainingFsaEur,
+    crossBankDec15AlertBanks,
   };
 
   // Build crisp, high-signal CIO Insights (what an institutional PM checks first)
   const cioInsights: PortfolioResearchSummary['cioInsights'] = [];
 
-  // ALWAYS surface concrete German Tax-Loss Optimization when real loss pots exist!
-  if (totalPotentialTaxShieldEur >= 40) {
+  // Cross-bank Dec-15 Verlustbescheinigung alert (§ 43a Abs. 3 S. 4 EStG)
+  if (crossBankDec15AlertBanks.length > 0) {
+    cioInsights.push({
+      tone: 'warning',
+      title: `Frist 15.12.: Verlustbescheinigung bei ${crossBankDec15AlertBanks.join(', ')}`,
+      detail: `Realisierte Verluste liegen bei ${crossBankDec15AlertBanks.join(', ')}, während bei einer anderen Bank steuerpflichtige Erträge anfielen. Bankübergreifende Verrechnung gelingt nur per Antrag auf Verlustbescheinigung bis 15. Dezember (Anlage KAP).`,
+    });
+  }
+
+  // ALWAYS surface concrete German Tax-Loss & Bank-FSA Optimization when real pots or unused FSA exist!
+  if (totalPotentialTaxShieldEur >= 40 || totalRemainingFsaEur >= 100) {
     const parts: string[] = [];
+    if (totalRemainingFsaEur >= 100) {
+      parts.push(`Freier Bank-FSA: ~${Math.round(totalRemainingFsaEur).toLocaleString('de-DE')} €`);
+    }
     if (totalStockPotPoolEur >= 50) {
       parts.push(
         `Aktien-Topf: ${Math.round(totalStockPotPoolEur).toLocaleString('de-DE')} €${
@@ -782,11 +1050,11 @@ export function evaluatePortfolioHoldings(
       );
     }
     const actionLine = suggestedPairTrade
-      ? ` → Damit lassen sich bis zu ${Math.round(
-          suggestedPairTrade.taxFreeTrimValueEur
-        ).toLocaleString('de-DE')} € bei ${
-          suggestedPairTrade.winnerName
-        } komplett steuerfrei trimmen (~${Math.round(
+      ? ` → Direkt${
+          suggestedPairTrade.winnerBankName ? ` bei ${suggestedPairTrade.winnerBankName}` : ''
+        }: Bis zu ${Math.round(suggestedPairTrade.taxFreeTrimValueEur).toLocaleString(
+          'de-DE'
+        )} € bei ${suggestedPairTrade.winnerName} komplett steuerfrei trimmbar (~${Math.round(
           suggestedPairTrade.taxSavedEur
         ).toLocaleString('de-DE')} € Steuer gespart).`
       : immediateYtdRefundPotentialEur >= 50
@@ -796,9 +1064,14 @@ export function evaluatePortfolioHoldings(
       : '';
     cioInsights.push({
       tone: 'positive',
-      title: `Steueroptimierung: ~${Math.round(totalPotentialTaxShieldEur).toLocaleString(
-        'de-DE'
-      )} € Verlusttopf-Potenzial`,
+      title:
+        totalPotentialTaxShieldEur >= 40
+          ? `Steueroptimierung: ~${Math.round(totalPotentialTaxShieldEur).toLocaleString(
+              'de-DE'
+            )} € Verlusttopf-Potenzial`
+          : `Steuer-Tipp: ~${Math.round(totalRemainingFsaEur).toLocaleString(
+              'de-DE'
+            )} € Rest-FSA nutzbar`,
       detail: `${parts.join(' · ')}.${actionLine}`,
     });
   }

@@ -107,6 +107,7 @@ import { loadPref, savePref } from '../storage/db';
 
 const FUNDAMENTALS_CACHE_KEY = 'watchlist_fundamentals_v1';
 const LIVE_ETF_CACHE_KEY = 'live_etf_cache_v1';
+const TAX_FSA_PREF_KEY = 'tax_fsa_by_bank_v1';
 
 export type ResearchMode = 'portfolio' | 'watchlist';
 type WatchlistFilterMode = 'all' | 'buy' | 'hold' | 'caution';
@@ -255,6 +256,7 @@ export function WatchlistDashboard({
   const [selectedWlIdx, setSelectedWlIdx] = useState(0);
   const [fundamentalsMap, setFundamentalsMap] = useState<Record<string, SecurityFundamentals>>({});
   const [liveEtfCache, setLiveEtfCache] = useState<Record<string, LiveEtfData>>({});
+  const [userFsaByBank, setUserFsaByBank] = useState<Record<string, number>>({});
   const [cacheLoaded, setCacheLoaded] = useState(false);
 
   const [loadingFund, setLoadingFund] = useState(false);
@@ -289,10 +291,12 @@ export function WatchlistDashboard({
     Promise.all([
       loadPref<Record<string, SecurityFundamentals>>(FUNDAMENTALS_CACHE_KEY, {}),
       loadPref<Record<string, LiveEtfData>>(LIVE_ETF_CACHE_KEY, {}),
-    ]).then(([fCache, etfCache]) => {
+      loadPref<Record<string, number>>(TAX_FSA_PREF_KEY, {}),
+    ]).then(([fCache, etfCache, fsaByBank]) => {
       if (cancelled) return;
       setFundamentalsMap(fCache);
       setLiveEtfCache(etfCache);
+      setUserFsaByBank(fsaByBank && typeof fsaByBank === 'object' ? fsaByBank : {});
       setCacheLoaded(true);
     });
     return () => {
@@ -384,10 +388,10 @@ export function WatchlistDashboard({
     );
   }, [snapshot, activeWatchlist, fundamentalsMap, liveEtfCache]);
 
-  // Portfolio Holdings evaluations + CIO Summary
+  // Portfolio Holdings evaluations + CIO Summary (incorporating per-bank tax silos & saved FSA)
   const portfolioResearch = useMemo(
-    () => evaluatePortfolioHoldings(snapshot, fundamentalsMap, liveEtfCache),
-    [snapshot, fundamentalsMap, liveEtfCache]
+    () => evaluatePortfolioHoldings(snapshot, fundamentalsMap, liveEtfCache, userFsaByBank),
+    [snapshot, fundamentalsMap, liveEtfCache, userFsaByBank]
   );
 
   const filteredWatchlist = useMemo(() => {
@@ -2165,10 +2169,53 @@ function SecurityResearchSheet({
                     formula="Reinvestitions-Hürde = Steueranteil ÷ (1 − Steueranteil)"
                   />
                 </div>
-                <span className="text-[10px] text-slate-400 font-medium">
-                  {tax.taxClassLabel}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 font-medium">
+                  {tax.bankTaxContext && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800/90 border border-slate-700/80 text-slate-200 font-semibold">
+                      Depot: {tax.bankTaxContext.depotNames.join(' + ')}
+                    </span>
+                  )}
+                  <span>{tax.taxClassLabel}</span>
+                </div>
               </div>
+
+              {tax.bankTaxContext && !holdingEval.isCrypto && (
+                <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-300 bg-slate-950/60 border border-slate-800/80 rounded-xl px-2.5 py-1.5 tabular-nums">
+                  <span>
+                    <span className="text-slate-400">Bank-FSA frei:</span>{' '}
+                    {tax.bankTaxContext.bankConfiguredFsaEur != null ? (
+                      <strong className={tax.bankTaxContext.bankRemainingFsaEur >= 50 ? 'text-emerald-300' : 'text-slate-300'}>
+                        {formatCurrency(tax.bankTaxContext.bankRemainingFsaEur, ccy, privacyMode, { decimals: 0 })}
+                      </strong>
+                    ) : (
+                      <span className="text-slate-400">im Steuer-Cockpit eintragen</span>
+                    )}
+                  </span>
+                  <span className="text-slate-700">·</span>
+                  <span>
+                    <span className="text-slate-400">Verlusttopf im selben Depot:</span>{' '}
+                    <strong className={tax.bankTaxContext.sameBankLossPotEur >= 50 ? 'text-emerald-300' : 'text-slate-300'}>
+                      {formatCurrency(tax.bankTaxContext.sameBankLossPotEur, ccy, privacyMode, { decimals: 0 })}
+                    </strong>
+                  </span>
+                  {tax.taxFreeTrimValueEur >= 150 && (
+                    <>
+                      <span className="text-slate-700">·</span>
+                      <span className="text-emerald-300 font-semibold">
+                        Steuerfrei trimmbar: bis {formatCurrency(tax.taxFreeTrimValueEur, ccy, privacyMode, { decimals: 0 })}
+                      </span>
+                    </>
+                  )}
+                  {tax.bankTaxContext.requiresCrossBankCertDec15 && (
+                    <>
+                      <span className="text-slate-700">·</span>
+                      <span className="text-amber-300 font-semibold">
+                        ⚠ Fremdbank-Verlusttopf: Frist 15.12. (Verlustbescheinigung)
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
                 <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-2.5">

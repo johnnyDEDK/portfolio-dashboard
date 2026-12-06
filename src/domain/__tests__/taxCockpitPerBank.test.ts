@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildPortfolioSnapshot } from '../engine';
 import { computeBankSellAdvice } from '../proAudit';
+import { evaluatePortfolioHoldings } from '../portfolioAdvisor';
 import type { PortfolioClient } from '../types';
 import { deduplicateSecurities, parsePortfolioBinary } from '../../parser/portfolioParser';
 
@@ -137,6 +138,20 @@ describe('German Per-Bank Tax Cockpit (§ 20 & § 43a EStG)', () => {
     expect(fsaTip).toBeDefined();
     expect(fsaTip!.securityName).toContain('MSCI World');
     expect(fsaTip!.estimatedTaxSavedEur).toBeGreaterThan(100);
+
+    // 5) CIO Cockpit / portfolioAdvisor integration: enforces bank silos, uses saved per-bank FSA & flags Dec-15 alert!
+    const { evaluations, summary } = evaluatePortfolioHoldings(snap, {}, undefined, {
+      [cb.entityId]: 500,
+      [tr.entityId]: 500,
+    });
+    const etfEval = evaluations.find((e) => e.security.uuid === 'sec-etf')!;
+    expect(etfEval).toBeDefined();
+    expect(etfEval.taxImpact.bankTaxContext?.primaryBankName).toBe('Consorsbank');
+    expect(etfEval.taxImpact.bankTaxContext?.bankRemainingFsaEur).toBeCloseTo(500, 1);
+    expect(etfEval.taxImpact.bankTaxContext?.taxFreeTrimViaFsaEur).toBeGreaterThan(1000);
+    expect(etfEval.taxImpact.taxOptimizationTip).toContain('Rest-FSA');
+    expect(summary.taxOptimization.crossBankDec15AlertBanks).toContain('Consorsbank');
+    expect(summary.cioInsights.some((i) => i.title.includes('15.12.'))).toBe(true);
   });
 
   it('satisfies cent-exact tax sum & per-depot FIFO share accounting identities on the real .portfolio file', () => {
