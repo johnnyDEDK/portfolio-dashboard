@@ -860,20 +860,70 @@ function computeGermanTaxReport(
     return m;
   };
 
+  const normalizeInstName = (s: string): string =>
+    s
+      .toLowerCase()
+      .replace(
+        /\b(depot|konto|verrechnungskonto|girokonto|tagesgeld|cash|broker|direkt|ag|gmbh|se)\b/g,
+        ''
+      )
+      .replace(/[^a-z0-9]/g, '');
+
+  const instNamesMatch = (a: string, b: string): boolean => {
+    const na = normalizeInstName(a);
+    const nb = normalizeInstName(b);
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    return na.length >= 3 && nb.length >= 3 && (na.includes(nb) || nb.includes(na));
+  };
+
+  // Count how many portfolios share each referenceAccountUuid.
+  // Users often point multiple DIFFERENT brokers' depots to a single cash account in PP —
+  // we must NEVER merge distinct brokers (e.g. Equate, ING, eToro, TradeRepublic) into one tax silo!
+  const refAccPortfolioCount = new Map<string, number>();
+  for (const p of client.portfolios) {
+    if (p.referenceAccountUuid) {
+      refAccPortfolioCount.set(
+        p.referenceAccountUuid,
+        (refAccPortfolioCount.get(p.referenceAccountUuid) ?? 0) + 1
+      );
+    }
+  }
+
   for (const p of client.portfolios) {
     const refAcc = p.referenceAccountUuid;
-    const entityId = refAcc ? `acc:${refAcc}` : `port:${p.uuid}`;
-    const displayName = (refAcc ? accountNameMap.get(refAcc) : null) || p.name;
+    const refAccName = refAcc ? accountNameMap.get(refAcc) : undefined;
+    const isExclusiveRef = Boolean(refAcc && (refAccPortfolioCount.get(refAcc) ?? 0) === 1);
+    const isSharedMatchingRef = Boolean(
+      refAcc &&
+        refAccName &&
+        (refAccPortfolioCount.get(refAcc) ?? 0) > 1 &&
+        instNamesMatch(p.name, refAccName)
+    );
+    const linkRefAcc = (isExclusiveRef || isSharedMatchingRef) && Boolean(refAcc);
+
+    const entityId = linkRefAcc && refAcc ? `acc:${refAcc}` : `port:${p.uuid}`;
+    const displayName = (linkRefAcc && refAccName ? refAccName : p.name) || 'Depot';
     const meta = ensureBankMeta(entityId, displayName);
     meta.depotNames.add(p.name);
-    if (refAcc && accountNameMap.has(refAcc)) {
-      meta.accountNames.add(accountNameMap.get(refAcc)!);
+    if (linkRefAcc && refAcc && refAccName) {
+      meta.accountNames.add(refAccName);
       accountToBankId.set(refAcc, entityId);
     }
     portfolioToBankId.set(p.uuid, entityId);
   }
+
+  // Link remaining accounts: attach to a uniquely name-matching portfolio if one exists,
+  // otherwise keep as a standalone bank/account entity (e.g. Tagesgeld / Girokonto).
   for (const a of client.accounts) {
-    if (!accountToBankId.has(a.uuid)) {
+    if (accountToBankId.has(a.uuid)) continue;
+    const matchingPortfolios = client.portfolios.filter((p) => instNamesMatch(p.name, a.name));
+    if (matchingPortfolios.length === 1) {
+      const targetEntityId = portfolioToBankId.get(matchingPortfolios[0].uuid)!;
+      const meta = bankMetaById.get(targetEntityId)!;
+      meta.accountNames.add(a.name);
+      accountToBankId.set(a.uuid, targetEntityId);
+    } else {
       const entityId = `acc:${a.uuid}`;
       const meta = ensureBankMeta(entityId, a.name);
       meta.accountNames.add(a.name);

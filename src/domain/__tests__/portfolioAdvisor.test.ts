@@ -189,12 +189,20 @@ describe('Portfolio Holdings Research & Tax-Aware CIO Advisor', () => {
       expect(taxOpt.suggestedPairTrade!.taxFreeTrimValueEur).toBeGreaterThan(300);
       expect(taxOpt.suggestedPairTrade!.taxSavedEur).toBeGreaterThan(50);
 
-      // Allianz (stock winner) should know exact tax-free trim value via Aktien-Verlusttopf
+      // Allianz (stock winner) must obey bank silos (§ 43a Abs. 3 EStG):
+      // either same-bank tax-free trim if its depot has losses, OR cross-bank Dec-15 Verlustbescheinigung hint
       if (allianz) {
         const alvEv = evaluations.find((e) => e.security.uuid === allianz.security.uuid)!;
-        expect(alvEv.taxImpact.availableLossPotOffsetEur).toBeGreaterThan(0);
-        expect(alvEv.taxImpact.taxFreeTrimValueEur).toBeGreaterThan(500);
-        expect(alvEv.taxImpact.taxOptimizationTip).toContain('steuerfrei');
+        const bCtx = alvEv.taxImpact.bankTaxContext;
+        expect(bCtx).toBeDefined();
+        if ((bCtx?.sameBankLossPotEur ?? 0) >= 50) {
+          expect(alvEv.taxImpact.availableLossPotOffsetEur).toBeGreaterThan(0);
+          expect(alvEv.taxImpact.taxFreeTrimValueEur).toBeGreaterThan(500);
+          expect(alvEv.taxImpact.taxOptimizationTip).toContain('steuerfrei');
+        } else if ((bCtx?.crossBankLossPotEur ?? 0) >= 100) {
+          expect(bCtx?.requiresCrossBankCertDec15).toBe(true);
+          expect(alvEv.taxImpact.taxOptimizationTip).toContain('Verlustbescheinigung');
+        }
       }
 
       // Losing stock should carry concrete Aktien-Verlusttopf tip

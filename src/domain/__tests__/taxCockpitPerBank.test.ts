@@ -180,6 +180,14 @@ describe('German Per-Bank Tax Cockpit (§ 20 & § 43a EStG)', () => {
       expect(realConsors.suggestions.some((s) => s.kind === 'CROSS_BANK_CERT_DEC15')).toBe(false);
     }
 
+    // Regression: distinct brokers sharing a referenceAccountUuid (e.g. Equate, ING, eTorro -> TradeRepublic)
+    // must NEVER be merged into one tax silo!
+    const realTr = curYear.banks.find((b) => b.name.toLowerCase().includes('traderepublic'));
+    if (realTr) {
+      expect(realTr.depotNames.length).toBe(1);
+      expect(realTr.openPositions.some((p) => p.name.toLowerCase().includes('allianz'))).toBe(false);
+    }
+
     // Accounting identity 1: sum of taxes paid across all banks === ytdTaxesPaid to the cent
     const sumBankTaxes = curYear.banks.reduce((s, b) => s + b.taxesPaid, 0);
     expect(sumBankTaxes).toBeCloseTo(tax.ytdTaxesPaid, 2);
