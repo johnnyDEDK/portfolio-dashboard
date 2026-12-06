@@ -95,6 +95,61 @@ export interface VorabpauschaleDepotEstimate {
   estimatedTaxEur: number;
 }
 
+export interface BankDepotPositionTaxInfo {
+  securityUuid: string;
+  name: string;
+  depotName: string;
+  pot: 'Aktien-Topf' | 'Sonstiger Topf (ETF)' | 'Krypto (§ 23)';
+  shares: number;
+  costBasis: number; // Strictly from THIS depot's FIFO lots (§ 20 Abs. 4 S. 7 EStG)
+  marketValue: number;
+  unrealizedGain: number;
+  unrealizedGainPct: number;
+  tfsFactor: number; // 1.0 stocks, 0.7 equity ETFs
+  taxableGain: number; // unrealizedGain * tfsFactor
+}
+
+export interface BankTaxActionSuggestion {
+  kind: 'USE_REMAINING_FSA' | 'BANK_INTERNAL_TLH' | 'CROSS_BANK_CERT_DEC15';
+  title: string;
+  detail: string;
+  securityName?: string;
+  suggestedSellValueEur?: number;
+  estimatedTaxSavedEur?: number;
+}
+
+export interface BankTaxEntityBreakdown {
+  entityId: string;
+  name: string;
+  depotNames: string[];
+  accountNames: string[];
+  dividendsTaxable: number;
+  interestGross: number;
+  realizedStockNet: number;
+  realizedOtherNet: number;
+  taxableIncomeEstimate: number;
+  taxesPaid: number;
+  /** Reverse-engineered implicitly exempted income: max(0, taxableIncomeEstimate - taxesPaid / 0.26375) */
+  impliedFsaUsed: number;
+  openPositions: BankDepotPositionTaxInfo[];
+  harvestableStockLoss: number;
+  harvestableOtherLoss: number;
+  suggestions: BankTaxActionSuggestion[];
+}
+
+export interface YearlyTaxSummary {
+  year: number;
+  dividendsTaxable: number;
+  interestGross: number;
+  realizedStockNet: number;
+  realizedOtherNet: number;
+  taxableIncomeEstimate: number;
+  taxesPaid: number;
+  impliedFsaUsedTotal: number;
+  banks: BankTaxEntityBreakdown[];
+  crossBankHints: string[];
+}
+
 export interface GermanTaxReport {
   taxYear: number;
   // Crypto § 23 EStG
@@ -118,6 +173,9 @@ export interface GermanTaxReport {
   basiszinsPct: number;
   estimatedVorabpauschaleTaxTotal: number;
   vorabpauschaleByDepot: VorabpauschaleDepotEstimate[];
+  // Per-Bank / Per-Depot Multi-Year Tax Breakdown (§ 43a & § 20 Abs. 4 S. 7 EStG)
+  availableTaxYears: number[];
+  yearlyBreakdowns: Record<number, YearlyTaxSummary>;
 }
 
 export interface EtfTerItem {
@@ -595,6 +653,154 @@ function computeSleeveComparison(
 // 2. GERMAN TAX COCKPIT (§ 23 Crypto FIFO, Sparer-Pauschbetrag, TLH, Vorabpauschale)
 // ============================================================================
 
+const DE_ABGELTUNG_RATE = 0.26375;
+
+/**
+ * Pure German tax advisor helper (§ 43a Abs. 3 & § 20 Abs. 6/9 EStG):
+ * Computes concrete bank-specific sell/trim/FSA/Dec-15 loss-certificate suggestions for one bank entity,
+ * optionally using the user's configured Freistellungsauftrag (FSA) for that bank.
+ */
+export function computeBankSellAdvice(
+  bank: BankTaxEntityBreakdown,
+  userFsaEur: number | null,
+  allBanks: BankTaxEntityBreakdown[]
+): BankTaxActionSuggestion[] {
+  const out: BankTaxActionSuggestion[] = [];
+
+  // 1) Remaining FSA at THIS bank (only when user explicitly entered an FSA > 0)
+  if (userFsaEur != null && userFsaEur > 0) {
+    const remainingFsa = userFsaEur - bank.taxableIncomeEstimate;
+    if (remainingFsa >= 50) {
+      // Pick best winner in THIS bank's depot(s) (prefer ETFs with 30% TFS, then stocks)
+      const winners = bank.openPositions
+        .filter((p) => p.pot !== 'Krypto (§ 23)' && p.taxableGain >= 50 && p.marketValue > 0)
+        .sort((a, b) => {
+          const aIsEtf = a.pot === 'Sonstiger Topf (ETF)' ? 1 : 0;
+          const bIsEtf = b.pot === 'Sonstiger Topf (ETF)' ? 1 : 0;
+          if (aIsEtf !== bIsEtf) return bIsEtf - aIsEtf;
+          return b.taxableGain - a.taxableGain;
+        });
+      const best = winners[0];
+      if (best) {
+        const taxablePerEur = best.taxableGain / best.marketValue;
+        const sellVal = Math.min(best.marketValue, remainingFsa / Math.max(0.01, taxablePerEur));
+        const usedFsa = Math.min(remainingFsa, best.taxableGain);
+        const taxSaved = usedFsa * DE_ABGELTUNG_RATE;
+        out.push({
+          kind: 'USE_REMAINING_FSA',
+          title: `Rest-Freibetrag nutzen (~${Math.round(remainingFsa)} € offen)`,
+          detail: `Bei ${bank.name} sind noch ~${Math.round(remainingFsa)} € vom hinterlegten Freistellungsauftrag (${Math.round(
+            userFsaEur
+          )} €) ungenutzt. Ein Teilverkauf von ${best.name} (~${Math.round(
+            sellVal
+          ).toLocaleString('de-DE')} € im Depot ${best.depotName}) schöpft den Freibetrag steuerfrei aus (~${Math.round(
+            taxSaved
+          )} € zukünftige Steuer gespart).`,
+          securityName: best.name,
+          suggestedSellValueEur: Math.round(sellVal),
+          estimatedTaxSavedEur: Math.round(taxSaved),
+        });
+      }
+    }
+  }
+
+  // 2) Bank-internal Tax-Loss Harvesting (§ 43a Abs. 3 EStG — strictly within THIS bank!)
+  // 2a) Other/ETF loss vs taxes paid at THIS bank (ETF losses offset dividends, interest & ETF gains)
+  if (bank.taxesPaid >= 25 && bank.harvestableOtherLoss >= 50) {
+    const etfLoser = bank.openPositions
+      .filter((p) => p.pot === 'Sonstiger Topf (ETF)' && p.unrealizedGain <= -50)
+      .sort((a, b) => a.unrealizedGain - b.unrealizedGain)[0];
+    if (etfLoser) {
+      const usableTaxableLoss = Math.min(Math.abs(etfLoser.taxableGain), bank.taxesPaid / DE_ABGELTUNG_RATE);
+      const refund = usableTaxableLoss * DE_ABGELTUNG_RATE;
+      if (refund >= 15) {
+        out.push({
+          kind: 'BANK_INTERNAL_TLH',
+          title: `Bankinterne Steuererstattung (~${Math.round(refund)} €)`,
+          detail: `${bank.name} hat bereits ${Math.round(bank.taxesPaid)} € Steuern abgeführt. Realisierung des ETF-Verlusts in ${etfLoser.name} (${Math.round(
+            etfLoser.unrealizedGain
+          )} € im Depot ${etfLoser.depotName}) erstattet direkt bankintern ~${Math.round(refund)} € Steuer.`,
+          securityName: etfLoser.name,
+          suggestedSellValueEur: Math.round(etfLoser.marketValue),
+          estimatedTaxSavedEur: Math.round(refund),
+        });
+      }
+    }
+  }
+
+  // 2b) Stock loss vs realized stock gains (or big stock winners) in the SAME bank!
+  const stockLoser = bank.openPositions
+    .filter((p) => p.pot === 'Aktien-Topf' && p.unrealizedGain <= -50)
+    .sort((a, b) => a.unrealizedGain - b.unrealizedGain)[0];
+  if (stockLoser) {
+    if (bank.realizedStockNet >= 80) {
+      const offset = Math.min(Math.abs(stockLoser.unrealizedGain), bank.realizedStockNet);
+      const refund = offset * DE_ABGELTUNG_RATE;
+      if (refund >= 15) {
+        out.push({
+          kind: 'BANK_INTERNAL_TLH',
+          title: `Aktien-Verlust bankintern verrechnen (~${Math.round(refund)} €)`,
+          detail: `Bei ${bank.name} wurden bereits +${Math.round(bank.realizedStockNet)} € Aktiengewinne realisiert. Ein Verkauf von ${stockLoser.name} (${Math.round(
+            stockLoser.unrealizedGain
+          )} €) verrechnet sich direkt im Aktien-Topf von ${bank.name} (~${Math.round(refund)} € Steuerersparnis).`,
+          securityName: stockLoser.name,
+          suggestedSellValueEur: Math.round(stockLoser.marketValue),
+          estimatedTaxSavedEur: Math.round(refund),
+        });
+      }
+    } else {
+      const stockWinnerSameBank = bank.openPositions
+        .filter((p) => p.pot === 'Aktien-Topf' && p.unrealizedGain >= 300)
+        .sort((a, b) => b.unrealizedGain - a.unrealizedGain)[0];
+      if (stockWinnerSameBank && stockWinnerSameBank.marketValue > 0) {
+        const gainRatio = stockWinnerSameBank.unrealizedGain / stockWinnerSameBank.marketValue;
+        const taxFreeTrim = Math.min(
+          stockWinnerSameBank.marketValue,
+          Math.abs(stockLoser.unrealizedGain) / Math.max(0.01, gainRatio)
+        );
+        const taxSaved = Math.min(Math.abs(stockLoser.unrealizedGain), stockWinnerSameBank.unrealizedGain) * DE_ABGELTUNG_RATE;
+        if (taxFreeTrim >= 250 && taxSaved >= 20) {
+          out.push({
+            kind: 'BANK_INTERNAL_TLH',
+            title: `Bankinterner Paar-Trade: ${stockWinnerSameBank.name} steuerfrei trimmen`,
+            detail: `Im selben Institut (${bank.name}) lässt sich der Buchverlust von ${stockLoser.name} (${Math.round(
+              stockLoser.unrealizedGain
+            )} €) direkt mit einem Teilverkauf von ${stockWinnerSameBank.name} (~${Math.round(
+              taxFreeTrim
+            ).toLocaleString('de-DE')} € steuerfrei, ~${Math.round(taxSaved)} € Steuer gespart) verrechnen.`,
+            securityName: stockWinnerSameBank.name,
+            suggestedSellValueEur: Math.round(taxFreeTrim),
+            estimatedTaxSavedEur: Math.round(taxSaved),
+          });
+        }
+      }
+    }
+  }
+
+  // 3) Cross-Bank Loss Certificate Hint (Deadline Dec 15!)
+  const hasRealizedLossHere = bank.realizedStockNet <= -80 || bank.realizedOtherNet <= -80;
+  const otherTaxPayingBank = allBanks.find(
+    (b) => b.entityId !== bank.entityId && b.taxesPaid >= 50
+  );
+  if (hasRealizedLossHere && otherTaxPayingBank) {
+    out.push({
+      kind: 'CROSS_BANK_CERT_DEC15',
+      title: 'Frist 15.12.: Verlustbescheinigung prüfen',
+      detail: `Bei ${bank.name} liegt ein realisierter Verlusttopf (Aktien ${Math.round(
+        bank.realizedStockNet
+      )} € · Sonst. ${Math.round(bank.realizedOtherNet)} €), während ${
+        otherTaxPayingBank.name
+      } bereits ${Math.round(
+        otherTaxPayingBank.taxesPaid
+      )} € Steuern abgeführt hat. Für eine bankübergreifende Verrechnung über die Anlage KAP muss bis 15. Dezember eine Verlustbescheinigung bei ${
+        bank.name
+      } beantragt werden.`,
+    });
+  }
+
+  return out;
+}
+
 function computeGermanTaxReport(
   client: PortfolioClient,
   converter: CurrencyConverter,
@@ -606,33 +812,149 @@ function computeGermanTaxReport(
   const yearStartDay = isoToEpochDay(`${taxYear}-01-01`);
   const holdingMap = new Map(holdings.map((h) => [h.security.uuid, h]));
   const portfolioNameMap = new Map(client.portfolios.map((p) => [p.uuid, p.name]));
+  const accountNameMap = new Map(client.accounts.map((a) => [a.uuid, a.name]));
 
-  // Track exact FIFO lots with purchaseDay for Crypto & YTD realized gains
+  // Map every Portfolio and Account to its German Tax Bank Entity (merging Depot + referenceAccountUuid!)
+  interface BankEntityMeta {
+    entityId: string;
+    name: string;
+    depotNames: Set<string>;
+    accountNames: Set<string>;
+  }
+  const bankMetaById = new Map<string, BankEntityMeta>();
+  const portfolioToBankId = new Map<string, string>();
+  const accountToBankId = new Map<string, string>();
+
+  const ensureBankMeta = (entityId: string, defaultName: string): BankEntityMeta => {
+    let m = bankMetaById.get(entityId);
+    if (!m) {
+      m = { entityId, name: defaultName, depotNames: new Set(), accountNames: new Set() };
+      bankMetaById.set(entityId, m);
+    }
+    return m;
+  };
+
+  for (const p of client.portfolios) {
+    const refAcc = p.referenceAccountUuid;
+    const entityId = refAcc ? `acc:${refAcc}` : `port:${p.uuid}`;
+    const displayName = (refAcc ? accountNameMap.get(refAcc) : null) || p.name;
+    const meta = ensureBankMeta(entityId, displayName);
+    meta.depotNames.add(p.name);
+    if (refAcc && accountNameMap.has(refAcc)) {
+      meta.accountNames.add(accountNameMap.get(refAcc)!);
+      accountToBankId.set(refAcc, entityId);
+    }
+    portfolioToBankId.set(p.uuid, entityId);
+  }
+  for (const a of client.accounts) {
+    if (!accountToBankId.has(a.uuid)) {
+      const entityId = `acc:${a.uuid}`;
+      const meta = ensureBankMeta(entityId, a.name);
+      meta.accountNames.add(a.name);
+      accountToBankId.set(a.uuid, entityId);
+    }
+  }
+
+  const resolveBankIdForTx = (tx: PortfolioClient['transactions'][number]): string => {
+    if (tx.portfolioUuid && portfolioToBankId.has(tx.portfolioUuid)) {
+      return portfolioToBankId.get(tx.portfolioUuid)!;
+    }
+    if (tx.accountUuid && accountToBankId.has(tx.accountUuid)) {
+      return accountToBankId.get(tx.accountUuid)!;
+    }
+    const fallbackId = 'bank:unassigned';
+    ensureBankMeta(fallbackId, 'Sonstiges / Nicht zugeordnet');
+    return fallbackId;
+  };
+
+  // Track exact PER-DEPOT FIFO lots (§ 20 Abs. 4 S. 7 EStG) + global crypto lots
   interface DatedLot {
     day: number;
     shares: number;
     costPerShare: number;
   }
-  const lotsBySec = new Map<string, DatedLot[]>();
+  const lotsByDepotSec = new Map<string, DatedLot[]>(); // `${portKey}|${secUuid}` -> lots
+  const depotKeyOf = (portUuid: string | undefined, secUuid: string) =>
+    `${portUuid || 'GLOBAL'}|${secUuid}`;
+  const getDepotLots = (portUuid: string | undefined, secUuid: string): DatedLot[] => {
+    const k = depotKeyOf(portUuid, secUuid);
+    let lots = lotsByDepotSec.get(k);
+    if (!lots) {
+      lots = [];
+      lotsByDepotSec.set(k, lots);
+    }
+    return lots;
+  };
+  const popFifoFromLots = (lots: DatedLot[], sharesToPop: number): { poppedLots: DatedLot[]; costRemoved: number; remaining: number } => {
+    let rem = sharesToPop;
+    let costRemoved = 0;
+    const poppedLots: DatedLot[] = [];
+    while (rem > 1e-6 && lots.length > 0) {
+      const head = lots[0];
+      if (head.shares <= rem + 1e-6) {
+        costRemoved += head.shares * head.costPerShare;
+        poppedLots.push({ day: head.day, shares: head.shares, costPerShare: head.costPerShare });
+        rem -= head.shares;
+        lots.shift();
+      } else {
+        costRemoved += rem * head.costPerShare;
+        poppedLots.push({ day: head.day, shares: rem, costPerShare: head.costPerShare });
+        head.shares -= rem;
+        rem = 0;
+      }
+    }
+    return { poppedLots, costRemoved, remaining: rem };
+  };
+
   const portfolioSharesBySec = new Map<string, Map<string, number>>(); // portfolioUuid -> secUuid -> shares
 
-  let ytdDividendsTaxable = 0;
-  let ytdInterestGross = 0;
-  let ytdRealizedStockNet = 0;
-  let ytdRealizedOtherNet = 0;
-  let ytdTaxesPaid = 0;
+  // Multi-year per-bank accumulators
+  interface BankYearAcc {
+    dividendsTaxable: number;
+    interestGross: number;
+    realizedStockNet: number;
+    realizedOtherNet: number;
+    taxesPaid: number;
+  }
+  const yearBankMap = new Map<number, Map<string, BankYearAcc>>();
+  const getBankYearAcc = (year: number, bankId: string): BankYearAcc => {
+    let bm = yearBankMap.get(year);
+    if (!bm) {
+      bm = new Map();
+      yearBankMap.set(year, bm);
+    }
+    let acc = bm.get(bankId);
+    if (!acc) {
+      acc = {
+        dividendsTaxable: 0,
+        interestGross: 0,
+        realizedStockNet: 0,
+        realizedOtherNet: 0,
+        taxesPaid: 0,
+      };
+      bm.set(bankId, acc);
+    }
+    return acc;
+  };
+
   const ytdDistributionsBySec = new Map<string, number>();
 
   for (const tx of client.transactions) {
     const day = isoToEpochDay(tx.date);
+    if (day > asOfEpochDay) continue;
+    const txYear = Number(tx.date.slice(0, 4));
     const inTaxYear = day >= yearStartDay && day <= asOfEpochDay;
     const amt = converter.toBase(tx.amount, tx.currencyCode, day);
+    const bankId = resolveBankIdForTx(tx);
+    const bankAcc = getBankYearAcc(txYear, bankId);
 
     let taxUnitAmt = 0;
     for (const u of tx.units) {
       if (u.type === 'TAX') taxUnitAmt += converter.toBase(u.amount, u.currencyCode, day);
     }
-    if (inTaxYear) ytdTaxesPaid += taxUnitAmt;
+    if (taxUnitAmt !== 0) {
+      bankAcc.taxesPaid += taxUnitAmt;
+    }
 
     const addPortShares = (portUuid: string | undefined, secUuid: string | undefined, delta: number) => {
       if (!portUuid || !secUuid) return;
@@ -646,64 +968,246 @@ function computeGermanTaxReport(
 
     if (tx.securityUuid) {
       const sleeve = sleeveBySec.get(tx.securityUuid) ?? 'etfs';
-      let lots = lotsBySec.get(tx.securityUuid);
-      if (!lots) {
-        lots = [];
-        lotsBySec.set(tx.securityUuid, lots);
-      }
 
       if ((tx.type === 'PURCHASE' || tx.type === 'INBOUND_DELIVERY') && tx.shares > 0) {
+        const lots = getDepotLots(tx.portfolioUuid, tx.securityUuid);
         lots.push({ day, shares: tx.shares, costPerShare: amt / tx.shares });
         addPortShares(tx.portfolioUuid, tx.securityUuid, tx.shares);
       } else if ((tx.type === 'SALE' || tx.type === 'OUTBOUND_DELIVERY') && tx.shares > 0) {
         addPortShares(tx.portfolioUuid, tx.securityUuid, -tx.shares);
-        let rem = tx.shares;
-        let costRemoved = 0;
-        while (rem > 1e-6 && lots.length > 0) {
-          const head = lots[0];
-          if (head.shares <= rem + 1e-6) {
-            costRemoved += head.shares * head.costPerShare;
-            rem -= head.shares;
-            lots.shift();
-          } else {
-            costRemoved += rem * head.costPerShare;
-            head.shares -= rem;
-            rem = 0;
+        const primaryLots = getDepotLots(tx.portfolioUuid, tx.securityUuid);
+        let { costRemoved, remaining } = popFifoFromLots(primaryLots, tx.shares);
+        // Fallback only if legacy file recorded a sale without prior purchase in the same depot
+        if (remaining > 1e-6) {
+          for (const [k, otherLots] of lotsByDepotSec.entries()) {
+            if (k.endsWith(`|${tx.securityUuid}`) && otherLots !== primaryLots && remaining > 1e-6) {
+              const fb = popFifoFromLots(otherLots, remaining);
+              costRemoved += fb.costRemoved;
+              remaining = fb.remaining;
+            }
           }
         }
-        if (inTaxYear && sleeve !== 'crypto') {
+        if (sleeve !== 'crypto') {
           const grossRealized = amt + taxUnitAmt - costRemoved;
           if (sleeve === 'stocks') {
-            ytdRealizedStockNet += grossRealized;
+            bankAcc.realizedStockNet += grossRealized;
           } else {
             // Equity ETFs: 30% Teilfreistellung -> 70% taxable
-            ytdRealizedOtherNet += grossRealized * 0.7;
+            bankAcc.realizedOtherNet += grossRealized * 0.7;
           }
         }
       } else if (tx.type === 'SECURITY_TRANSFER' && tx.shares > 0) {
         addPortShares(tx.portfolioUuid, tx.securityUuid, -tx.shares);
         addPortShares(tx.otherPortfolioUuid, tx.securityUuid, tx.shares);
-      } else if (tx.type === 'DIVIDEND' && inTaxYear) {
+        // Preserve original FIFO purchase dates & cost basis across depot transfer (§ 43 Abs. 1 S. 4 EStG)
+        const srcLots = getDepotLots(tx.portfolioUuid, tx.securityUuid);
+        const dstLots = getDepotLots(tx.otherPortfolioUuid, tx.securityUuid);
+        const { poppedLots } = popFifoFromLots(srcLots, tx.shares);
+        if (poppedLots.length > 0) {
+          dstLots.push(...poppedLots);
+          dstLots.sort((a, b) => a.day - b.day);
+        }
+      } else if (tx.type === 'DIVIDEND') {
         const grossDiv = amt + taxUnitAmt;
-        ytdDistributionsBySec.set(
-          tx.securityUuid,
-          (ytdDistributionsBySec.get(tx.securityUuid) ?? 0) + grossDiv
-        );
-        // Apply 30% Teilfreistellung on equity ETFs
+        if (inTaxYear) {
+          ytdDistributionsBySec.set(
+            tx.securityUuid,
+            (ytdDistributionsBySec.get(tx.securityUuid) ?? 0) + grossDiv
+          );
+        }
         const factor = sleeve === 'etfs' ? 0.7 : 1.0;
-        ytdDividendsTaxable += grossDiv * factor;
+        bankAcc.dividendsTaxable += grossDiv * factor;
       }
     }
 
-    if (inTaxYear) {
-      if (tx.type === 'INTEREST') ytdInterestGross += amt + taxUnitAmt;
-      else if (tx.type === 'INTEREST_CHARGE') ytdInterestGross -= amt;
-      else if (tx.type === 'TAX') ytdTaxesPaid += amt;
-      else if (tx.type === 'TAX_REFUND') ytdTaxesPaid -= amt;
-    }
+    if (tx.type === 'INTEREST') bankAcc.interestGross += amt + taxUnitAmt;
+    else if (tx.type === 'INTEREST_CHARGE') bankAcc.interestGross -= amt;
+    else if (tx.type === 'TAX') bankAcc.taxesPaid += amt;
+    else if (tx.type === 'TAX_REFUND') bankAcc.taxesPaid -= amt;
   }
 
-  // Build Crypto § 23 EStG 1-year FIFO breakdown
+  // Collect open per-depot positions grouped by Bank Entity (strictly from per-depot FIFO lots!)
+  const openPositionsByBankId = new Map<string, BankDepotPositionTaxInfo[]>();
+  for (const [k, lots] of lotsByDepotSec.entries()) {
+    const activeLots = lots.filter((l) => l.shares > 1e-7);
+    if (activeLots.length === 0) continue;
+    const sep = k.indexOf('|');
+    const portUuid = k.slice(0, sep);
+    const secUuid = k.slice(sep + 1);
+    const h = holdingMap.get(secUuid);
+    if (!h) continue;
+
+    const shares = activeLots.reduce((s, l) => s + l.shares, 0);
+    const costBasis = activeLots.reduce((s, l) => s + l.shares * l.costPerShare, 0);
+    const marketValue = shares * h.currentPriceInBase;
+    if (marketValue < 0.5 && shares < 1e-5) continue;
+
+    const sk = sleeveBySec.get(secUuid) ?? 'etfs';
+    const pot: BankDepotPositionTaxInfo['pot'] =
+      sk === 'stocks'
+        ? 'Aktien-Topf'
+        : sk === 'crypto'
+        ? 'Krypto (§ 23)'
+        : 'Sonstiger Topf (ETF)';
+    const tfsFactor = sk === 'etfs' ? 0.7 : 1.0;
+    const unrealizedGain = marketValue - costBasis;
+    const unrealizedGainPct = costBasis > 0.01 ? (unrealizedGain / costBasis) * 100 : 0;
+    const bankId =
+      portUuid !== 'GLOBAL' && portfolioToBankId.has(portUuid)
+        ? portfolioToBankId.get(portUuid)!
+        : 'bank:unassigned';
+    const depotName = portfolioNameMap.get(portUuid) ?? 'Depot';
+
+    let list = openPositionsByBankId.get(bankId);
+    if (!list) {
+      list = [];
+      openPositionsByBankId.set(bankId, list);
+    }
+    list.push({
+      securityUuid: secUuid,
+      name: h.security.name,
+      depotName,
+      pot,
+      shares,
+      costBasis,
+      marketValue,
+      unrealizedGain,
+      unrealizedGainPct,
+      tfsFactor,
+      taxableGain: unrealizedGain * tfsFactor,
+    });
+  }
+
+  // Build YearlyTaxSummary for every year with activity (ensuring current taxYear is always present)
+  if (!yearBankMap.has(taxYear)) {
+    yearBankMap.set(taxYear, new Map());
+  }
+  const availableTaxYears = [...yearBankMap.keys()].sort((a, b) => b - a);
+  const yearlyBreakdowns: Record<number, YearlyTaxSummary> = {};
+
+  for (const yr of availableTaxYears) {
+    const bm = yearBankMap.get(yr) ?? new Map<string, BankYearAcc>();
+    const allEntityIds = new Set<string>([
+      ...bm.keys(),
+      ...(yr === taxYear ? openPositionsByBankId.keys() : []),
+    ]);
+
+    const banks: BankTaxEntityBreakdown[] = [];
+    for (const entityId of allEntityIds) {
+      const acc = bm.get(entityId) ?? {
+        dividendsTaxable: 0,
+        interestGross: 0,
+        realizedStockNet: 0,
+        realizedOtherNet: 0,
+        taxesPaid: 0,
+      };
+      const meta = bankMetaById.get(entityId);
+      const openPositions = yr === taxYear ? openPositionsByBankId.get(entityId) ?? [] : [];
+
+      const hasActivity =
+        Math.abs(acc.dividendsTaxable) > 0.01 ||
+        Math.abs(acc.interestGross) > 0.01 ||
+        Math.abs(acc.realizedStockNet) > 0.01 ||
+        Math.abs(acc.realizedOtherNet) > 0.01 ||
+        Math.abs(acc.taxesPaid) > 0.01 ||
+        openPositions.length > 0;
+      if (!hasActivity) continue;
+
+      const taxableIncomeEstimate = Math.max(
+        0,
+        acc.dividendsTaxable + acc.interestGross + Math.max(0, acc.realizedStockNet) + acc.realizedOtherNet
+      );
+      const taxedBase = Math.max(0, acc.taxesPaid) / DE_ABGELTUNG_RATE;
+      const impliedFsaUsed = Math.max(0, taxableIncomeEstimate - taxedBase);
+
+      const harvestableStockLoss = openPositions
+        .filter((p) => p.pot === 'Aktien-Topf' && p.unrealizedGain <= -50)
+        .reduce((s, p) => s + Math.abs(p.unrealizedGain), 0);
+      const harvestableOtherLoss = openPositions
+        .filter((p) => p.pot === 'Sonstiger Topf (ETF)' && p.unrealizedGain <= -50)
+        .reduce((s, p) => s + Math.abs(p.unrealizedGain), 0);
+
+      banks.push({
+        entityId,
+        name: meta?.name ?? 'Konto / Depot',
+        depotNames: meta ? [...meta.depotNames] : [],
+        accountNames: meta ? [...meta.accountNames] : [],
+        dividendsTaxable: acc.dividendsTaxable,
+        interestGross: acc.interestGross,
+        realizedStockNet: acc.realizedStockNet,
+        realizedOtherNet: acc.realizedOtherNet,
+        taxableIncomeEstimate,
+        taxesPaid: acc.taxesPaid,
+        impliedFsaUsed,
+        openPositions,
+        harvestableStockLoss,
+        harvestableOtherLoss,
+        suggestions: [],
+      });
+    }
+
+    // Sort banks by highest taxesPaid + taxableIncomeEstimate first
+    banks.sort(
+      (a, b) =>
+        b.taxesPaid + b.taxableIncomeEstimate * 0.1 - (a.taxesPaid + a.taxableIncomeEstimate * 0.1)
+    );
+
+    // Populate default bank-specific sell advice & cross-bank hints
+    const crossBankHints: string[] = [];
+    if (yr === taxYear) {
+      for (const b of banks) {
+        b.suggestions = computeBankSellAdvice(b, null, banks);
+      }
+      const lossBanks = banks.filter(
+        (b) => b.realizedStockNet <= -80 || b.realizedOtherNet <= -80
+      );
+      const taxBanks = banks.filter((b) => b.taxesPaid >= 50);
+      for (const lb of lossBanks) {
+        const otherTaxBank = taxBanks.find((tb) => tb.entityId !== lb.entityId);
+        if (otherTaxBank) {
+          crossBankHints.push(
+            `Bankübergreifender Verlust: Bei ${lb.name} bestehen realisierte Verluste, während ${otherTaxBank.name} bereits ${Math.round(
+              otherTaxBank.taxesPaid
+            )} € Steuern abgeführt hat — bis 15.12. Verlustbescheinigung bei ${lb.name} beantragen für die Anlage KAP.`
+          );
+        }
+      }
+    }
+
+    const dividendsTaxable = banks.reduce((s, b) => s + b.dividendsTaxable, 0);
+    const interestGross = banks.reduce((s, b) => s + b.interestGross, 0);
+    const realizedStockNet = banks.reduce((s, b) => s + b.realizedStockNet, 0);
+    const realizedOtherNet = banks.reduce((s, b) => s + b.realizedOtherNet, 0);
+    const taxesPaid = banks.reduce((s, b) => s + b.taxesPaid, 0);
+    const impliedFsaUsedTotal = banks.reduce((s, b) => s + b.impliedFsaUsed, 0);
+    const taxableIncomeEstimate = Math.max(
+      0,
+      dividendsTaxable + interestGross + Math.max(0, realizedStockNet) + realizedOtherNet
+    );
+
+    yearlyBreakdowns[yr] = {
+      year: yr,
+      dividendsTaxable,
+      interestGross,
+      realizedStockNet,
+      realizedOtherNet,
+      taxableIncomeEstimate,
+      taxesPaid,
+      impliedFsaUsedTotal,
+      banks,
+      crossBankHints,
+    };
+  }
+
+  const currentYearSummary = yearlyBreakdowns[taxYear];
+  const ytdDividendsTaxable = currentYearSummary.dividendsTaxable;
+  const ytdInterestGross = currentYearSummary.interestGross;
+  const ytdRealizedStockNet = currentYearSummary.realizedStockNet;
+  const ytdRealizedOtherNet = currentYearSummary.realizedOtherNet;
+  const ytdTaxableIncomeEstimate = currentYearSummary.taxableIncomeEstimate;
+  const ytdTaxesPaid = currentYearSummary.taxesPaid;
+
+  // Build Crypto § 23 EStG 1-year FIFO breakdown (aggregating all per-depot lots for each crypto security)
   const cryptoHoldings: CryptoSecurityTaxStatus[] = [];
   let cryptoTotalTaxFreeValue = 0;
   let cryptoTotalTaxableValue = 0;
@@ -712,7 +1216,11 @@ function computeGermanTaxReport(
 
   for (const h of holdings) {
     if (sleeveBySec.get(h.security.uuid) !== 'crypto') continue;
-    const rawLots = lotsBySec.get(h.security.uuid) ?? [];
+    const rawLots: DatedLot[] = [];
+    for (const [k, lots] of lotsByDepotSec.entries()) {
+      if (k.endsWith(`|${h.security.uuid}`)) rawLots.push(...lots);
+    }
+    rawLots.sort((a, b) => a.day - b.day);
     const lots: CryptoFifoLotInfo[] = rawLots
       .filter((l) => l.shares > 1e-7)
       .map((l) => {
@@ -765,13 +1273,6 @@ function computeGermanTaxReport(
       lots,
     });
   }
-
-  // YTD Taxable Income Estimate (German separate loss-pot rules: stock losses cannot offset dividends/ETFs!)
-  const positiveStockRealized = Math.max(0, ytdRealizedStockNet);
-  const ytdTaxableIncomeEstimate = Math.max(
-    0,
-    ytdDividendsTaxable + ytdInterestGross + positiveStockRealized + ytdRealizedOtherNet
-  );
 
   // Tax-Loss Harvesting Scanner (open holdings with > 50 EUR unrealized loss)
   const lossCandidates: TaxLossCandidate[] = [];
@@ -879,6 +1380,8 @@ function computeGermanTaxReport(
     basiszinsPct,
     estimatedVorabpauschaleTaxTotal,
     vorabpauschaleByDepot,
+    availableTaxYears,
+    yearlyBreakdowns,
   };
 }
 

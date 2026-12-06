@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -14,6 +14,8 @@ import {
   AlertTriangle,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Coins,
   Copy,
@@ -23,11 +25,15 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import type { ProAuditReport } from '../domain/proAudit';
+import {
+  computeBankSellAdvice,
+  type ProAuditReport,
+} from '../domain/proAudit';
 import type { PortfolioSnapshot } from '../domain/types';
 import { formatCurrency, formatPercent, formatShares, formatShortDate } from '../components/Formatters';
 import { InfoTip } from '../components/InfoTip';
 import { KpiCard } from '../components/KpiCard';
+import { loadPref, savePref } from '../storage/db';
 
 // ============================================================================
 // SUB-TAB: SLEEVES & AUDIT (ETFs vs Stocks vs Crypto, TER, Redundancy, Cash APY)
@@ -567,6 +573,8 @@ export function SleevesAndAuditSection({
 // SUB-TAB: GERMAN TAX COCKPIT
 // ============================================================================
 
+const TAX_FSA_PREF_KEY = 'tax_fsa_by_bank_v1';
+
 export function TaxCockpitSection({
   audit,
   ccy,
@@ -578,54 +586,116 @@ export function TaxCockpitSection({
 }) {
   const { tax } = audit;
   const [allowance, setAllowance] = useState<number>(1000);
+  const [selectedYear, setSelectedYear] = useState<number>(tax.taxYear);
   const [expandedCrypto, setExpandedCrypto] = useState<string | null>(null);
+  const [expandedBankId, setExpandedBankId] = useState<string | null>(null);
+  const [fsaByBank, setFsaByBank] = useState<Record<string, number>>({});
 
-  const usedAllowance = Math.min(allowance, tax.ytdTaxableIncomeEstimate);
-  const remainingAllowance = Math.max(0, allowance - tax.ytdTaxableIncomeEstimate);
+  useEffect(() => {
+    void loadPref<Record<string, number>>(TAX_FSA_PREF_KEY, {}).then((saved) => {
+      if (saved && typeof saved === 'object') setFsaByBank(saved);
+    });
+  }, []);
+
+  const updateBankFsa = (entityId: string, raw: string) => {
+    const num = raw.trim() === '' ? 0 : Math.max(0, Math.min(2000, Number(raw) || 0));
+    setFsaByBank((prev) => {
+      const next = { ...prev };
+      if (num <= 0) delete next[entityId];
+      else next[entityId] = num;
+      void savePref(TAX_FSA_PREF_KEY, next);
+      return next;
+    });
+  };
+
+  const activeYear = tax.yearlyBreakdowns[selectedYear]
+    ? selectedYear
+    : tax.taxYear;
+  const yearData = tax.yearlyBreakdowns[activeYear];
+  const isCurrentYear = activeYear === tax.taxYear;
+
+  const usedAllowance = Math.min(allowance, yearData.taxableIncomeEstimate);
+  const remainingAllowance = Math.max(0, allowance - yearData.taxableIncomeEstimate);
   const allowancePct = allowance > 0 ? (usedAllowance / allowance) * 100 : 100;
+
+  // Check total configured FSA vs legal cap & misallocation across banks
+  const totalConfiguredFsa = yearData.banks.reduce(
+    (s, b) => s + (fsaByBank[b.entityId] ?? 0),
+    0
+  );
+  const fsaOverCap = totalConfiguredFsa > allowance;
+  const taxPayingBank = yearData.banks.find((b) => b.taxesPaid >= 25);
+  const unusedFsaBank = yearData.banks.find((b) => {
+    const cfg = fsaByBank[b.entityId] ?? 0;
+    return cfg > 0 && cfg - b.taxableIncomeEstimate >= 50;
+  });
 
   return (
     <div className="space-y-4">
-      {/* 1. YTD Sparer-Pauschbetrag Tracker */}
+      {/* 1. Sparer-Pauschbetrag Tracker (Multi-Year) */}
       <section className="rounded-3xl bg-slate-900/90 border border-slate-800/80 p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5">
                 <Receipt className="w-4 h-4 text-indigo-400" />
-                Sparer-Pauschbetrag {tax.taxYear} (YTD)
+                Sparer-Pauschbetrag {activeYear} {isCurrentYear ? '(YTD)' : '(Abgeschlossen)'}
               </h3>
               <InfoTip
                 title="Jährlicher Sparer-Pauschbetrag (DE)"
-                body="Schätzt deine steuerpflichtigen Kapitalerträge im laufenden Kalenderjahr (Dividenden inkl. 30 % ETF-Teilfreistellung, Kontozinsen sowie realisierte Kursgewinne). Nicht genutzter Freibetrag verfällt am 31.12. unwiderruflich."
-                tip="Wenn noch Freibetrag offen ist, kann ein gezielter Teilverkauf + Neukauf eines ETFs im Plus (Steuerstundung / Step-Up) jährlich bis zu 264 € (Single) bzw. 528 € (Verheiratet) Steuern sparen."
+                body="Schätzt deine steuerpflichtigen Kapitalerträge im gewählten Kalenderjahr (Dividenden inkl. 30 % ETF-Teilfreistellung, Kontozinsen sowie realisierte Kursgewinne aus depot-getrenntem FIFO). Nicht genutzter Freibetrag verfällt am 31.12. unwiderruflich."
+                tip="Wähle ein Vorjahr (z. B. 2025), um jede Bank-Zeile direkt mit deiner offiziellen Jahressteuerbescheinigung abzugleichen."
               />
             </div>
             <p className="text-xs text-slate-400">
-              Geschätzte steuerpflichtige Kapitalerträge {tax.taxYear}:{' '}
+              Geschätzte steuerpflichtige Kapitalerträge {activeYear}:{' '}
               <strong className="text-white">
-                {formatCurrency(tax.ytdTaxableIncomeEstimate, ccy, privacyMode)}
+                {formatCurrency(yearData.taxableIncomeEstimate, ccy, privacyMode)}
               </strong>{' '}
-              · Bereits abgeführte Steuern YTD:{' '}
+              · Abgeführte Steuern:{' '}
               <strong className="text-amber-300">
-                {formatCurrency(tax.ytdTaxesPaid, ccy, privacyMode)}
+                {formatCurrency(yearData.taxesPaid, ccy, privacyMode)}
+              </strong>
+              {' · '}Implizit freigestellt:{' '}
+              <strong className="text-emerald-300">
+                {formatCurrency(Math.min(allowance, yearData.impliedFsaUsedTotal), ccy, privacyMode)}
               </strong>
             </p>
           </div>
 
-          <div className="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-0.5 text-xs">
-            {[1000, 2000].map((v) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => setAllowance(v)}
-                className={`px-3 py-1 rounded-lg font-semibold ${
-                  allowance === v ? 'bg-indigo-500 text-white' : 'text-slate-400'
-                }`}
-              >
-                {v} €
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            {tax.availableTaxYears.length > 1 && (
+              <div className="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-0.5 text-xs">
+                {tax.availableTaxYears.slice(0, 5).map((yr) => (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => setSelectedYear(yr)}
+                    className={`px-2.5 py-1 rounded-lg font-semibold tabular-nums transition-colors ${
+                      activeYear === yr
+                        ? 'bg-slate-700 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {yr}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="inline-flex rounded-xl bg-slate-950 border border-slate-800 p-0.5 text-xs">
+              {[1000, 2000].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setAllowance(v)}
+                  className={`px-3 py-1 rounded-lg font-semibold ${
+                    allowance === v ? 'bg-indigo-500 text-white' : 'text-slate-400'
+                  }`}
+                >
+                  {v} €
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -636,7 +706,7 @@ export function TaxCockpitSection({
             </span>
             <span className={remainingAllowance > 0 ? 'text-amber-300 font-bold' : 'text-emerald-400 font-bold'}>
               {remainingAllowance > 0
-                ? `Noch ${formatCurrency(remainingAllowance, ccy, privacyMode)} offen bis 31.12.`
+                ? `Noch ${formatCurrency(remainingAllowance, ccy, privacyMode)} offen${isCurrentYear ? ' bis 31.12.' : ''}`
                 : 'Vollständig ausgeschöpft ✓'}
             </span>
           </div>
@@ -653,58 +723,335 @@ export function TaxCockpitSection({
             <div className="inline-flex items-center gap-1 text-slate-400">
               <span>Dividenden (stpfl.)</span>
               <InfoTip
-                title="Steuerpflichtige Dividenden YTD"
-                body="Brutto-Dividenden des laufenden Kalenderjahres nach Berücksichtigung der 30 % Teilfreistellung bei Aktien-ETFs."
+                title={`Steuerpflichtige Dividenden ${activeYear}`}
+                body="Brutto-Dividenden des gewählten Kalenderjahres nach Berücksichtigung der 30 % Teilfreistellung bei Aktien-ETFs."
               />
             </div>
             <div className="font-bold text-slate-100 tabular-nums mt-0.5">
-              {formatCurrency(tax.ytdDividendsTaxable, ccy, privacyMode)}
+              {formatCurrency(yearData.dividendsTaxable, ccy, privacyMode)}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
             <div className="inline-flex items-center gap-1 text-slate-400">
               <span>Zinsen (Brutto)</span>
               <InfoTip
-                title="Kontozinsen YTD (Brutto)"
-                body="Im laufenden Jahr erhaltene Zinserträge auf Verrechnungs- und Tagesgeldkonten vor Abgeltungssteuer."
+                title={`Kontozinsen ${activeYear} (Brutto)`}
+                body="Im gewählten Jahr erhaltene Zinserträge auf Verrechnungs- und Tagesgeldkonten vor Abgeltungssteuer."
               />
             </div>
             <div className="font-bold text-slate-100 tabular-nums mt-0.5">
-              {formatCurrency(tax.ytdInterestGross, ccy, privacyMode)}
+              {formatCurrency(yearData.interestGross, ccy, privacyMode)}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
             <div className="inline-flex items-center gap-1 text-slate-400">
-              <span>Aktien-Topf YTD</span>
+              <span>Aktien-Topf {activeYear}</span>
               <InfoTip
-                title="Realisierte Aktiengewinne / -verluste YTD"
-                body="Saldo aller im laufenden Jahr nach FIFO realisierten Gewinne und Verluste aus Einzelaktien. Verluste hier dürfen steuerlich nur mit Aktiengewinnen verrechnet werden."
+                title={`Realisierte Aktiengewinne / -verluste ${activeYear}`}
+                body="Saldo aller im gewählten Jahr nach depot-getrenntem FIFO (§ 20 Abs. 4 S. 7 EStG) realisierten Gewinne und Verluste aus Einzelaktien. Verluste dürfen steuerlich nur mit Aktiengewinnen verrechnet werden."
               />
             </div>
             <div
               className={`font-bold tabular-nums mt-0.5 ${
-                tax.ytdRealizedStockNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                yearData.realizedStockNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
               }`}
             >
-              {formatCurrency(tax.ytdRealizedStockNet, ccy, privacyMode, { signed: true })}
+              {formatCurrency(yearData.realizedStockNet, ccy, privacyMode, { signed: true })}
             </div>
           </div>
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
             <div className="inline-flex items-center gap-1 text-slate-400">
-              <span>ETF/Sonst. Topf YTD</span>
+              <span>ETF/Sonst. Topf {activeYear}</span>
               <InfoTip
-                title="ETF- & Sonstiger Verrechnungstopf YTD"
-                body="Saldo aller realisierten ETF-Gewinne/-Verluste (nach Teilfreistellung) sowie sonstiger Kapitalerträge im laufenden Jahr — voll verrechenbar mit Dividenden und Zinsen."
+                title={`ETF- & Sonstiger Verrechnungstopf ${activeYear}`}
+                body="Saldo aller realisierten ETF-Gewinne/-Verluste (nach 30 % Teilfreistellung) sowie sonstiger Kapitalerträge — voll verrechenbar mit Dividenden und Zinsen."
               />
             </div>
             <div
               className={`font-bold tabular-nums mt-0.5 ${
-                tax.ytdRealizedOtherNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                yearData.realizedOtherNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
               }`}
             >
-              {formatCurrency(tax.ytdRealizedOtherNet, ccy, privacyMode, { signed: true })}
+              {formatCurrency(yearData.realizedOtherNet, ccy, privacyMode, { signed: true })}
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* 1b. Per-Bank / Per-Depot Tax, FSA & Individual Sell Advisor (§ 43a EStG) */}
+      <section className="rounded-3xl bg-slate-900/90 border border-slate-800/80 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5">
+                <Landmark className="w-4 h-4 text-sky-400" />
+                Steuern &amp; Freistellungsauftrag je Bank / Depot ({activeYear})
+              </h3>
+              <InfoTip
+                title="Bank-Silo-Steueranalyse (§ 43a Abs. 3 EStG)"
+                body="Führt jedes Depot mit seinem Verrechnungskonto zu einer steuerlichen Bank-Einheit zusammen. Verlusttöpfe und Freistellungsaufträge gelten in Deutschland strikt pro Bank! Die Spalte „Implizit freigestellt“ rechnet aus deinen realen Steuerbuchungen rückwärts, wie viel Ertrag bei dieser Bank steuerfrei geblieben ist."
+                formula="Implizit freigestellt ≈ max(0, stpfl. Erträge − gezahlte Steuern ÷ 26,375 %)"
+                tip="Trage optional deinen hinterlegten Freistellungsauftrag (FSA) pro Bank ein — die App speichert ihn lokal und berechnet sofort deinen offenen Rest-Freibetrag sowie sinnvolle Verkäufe direkt im jeweiligen Depot."
+              />
+            </div>
+            <p className="text-xs text-slate-400">
+              Depot-getrenntes FIFO (§ 20 Abs. 4 S. 7 EStG) · Klicke auf eine Bank für Einzelpositionen &amp; Verkaufsempfehlungen.
+            </p>
+          </div>
+          {totalConfiguredFsa > 0 && (
+            <span
+              className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border tabular-nums ${
+                fsaOverCap
+                  ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                  : 'bg-slate-950 text-slate-300 border-slate-800'
+              }`}
+            >
+              Hinterlegte FSA-Summe: {formatCurrency(totalConfiguredFsa, ccy, privacyMode, { decimals: 0 })} / {allowance} €
+            </span>
+          )}
+        </div>
+
+        {/* FSA Over-Cap or Misallocation Warnings */}
+        {fsaOverCap && (
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-200 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>
+              <strong>Achtung FSA-Überschreitung:</strong> Deine hinterlegten Freistellungsaufträge summieren sich auf{' '}
+              <strong>{totalConfiguredFsa.toLocaleString('de-DE')} €</strong> und überschreiten das gesetzliche Limit von{' '}
+              <strong>{allowance.toLocaleString('de-DE')} €</strong>!
+            </span>
+          </div>
+        )}
+
+        {isCurrentYear && !fsaOverCap && taxPayingBank && unusedFsaBank && taxPayingBank.entityId !== unusedFsaBank.entityId && (
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-xs text-amber-200 flex items-start gap-2">
+            <Sparkles className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              <strong>FSA-Fehlallokation erkannt:</strong> Bei <strong>{taxPayingBank.name}</strong> wurden bereits{' '}
+              <strong>{formatCurrency(taxPayingBank.taxesPaid, ccy, privacyMode)}</strong> Steuern abgeführt, während bei{' '}
+              <strong>{unusedFsaBank.name}</strong> noch ~<strong>
+                {Math.round((fsaByBank[unusedFsaBank.entityId] ?? 0) - unusedFsaBank.taxableIncomeEstimate)} €
+              </strong>{' '}
+              Freistellungsauftrag ungenutzt sind — Umschichtung des FSA spart sofort Abgeltungssteuer!
+            </span>
+          </div>
+        )}
+
+        {isCurrentYear && yearData.crossBankHints.length > 0 && (
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-xs text-amber-200 space-y-1">
+            {yearData.crossBankHints.map((hint, idx) => (
+              <div key={idx} className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>{hint}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="space-y-2.5">
+          {yearData.banks.map((bank) => {
+            const isOpen = expandedBankId === bank.entityId;
+            const cfgFsa = fsaByBank[bank.entityId] ?? 0;
+            const liveSuggestions = isCurrentYear
+              ? computeBankSellAdvice(bank, cfgFsa > 0 ? cfgFsa : null, yearData.banks)
+              : [];
+            const fsaRem = cfgFsa > 0 ? Math.max(0, cfgFsa - bank.taxableIncomeEstimate) : null;
+            const fsaUsedDisplay = cfgFsa > 0 ? Math.min(cfgFsa, bank.taxableIncomeEstimate) : bank.impliedFsaUsed;
+
+            return (
+              <div
+                key={bank.entityId}
+                className="rounded-2xl bg-slate-950/75 border border-slate-800/90 overflow-hidden"
+              >
+                <div className="p-3 sm:p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedBankId(isOpen ? null : bank.entityId)}
+                      className="text-left min-w-0 flex-1 space-y-0.5 group"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-bold text-slate-100 group-hover:text-indigo-300 transition-colors truncate">
+                          {bank.name}
+                        </span>
+                        {liveSuggestions.length > 0 && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                            {liveSuggestions.length} Tipp{liveSuggestions.length > 1 ? 's' : ''}
+                          </span>
+                        )}
+                        {isOpen ? (
+                          <ChevronUp className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {[
+                          bank.depotNames.length > 0 ? `Depot: ${bank.depotNames.join(', ')}` : null,
+                          bank.accountNames.length > 0 ? `Konto: ${bank.accountNames.join(', ')}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    </button>
+
+                    {/* Right-side Metrics + Inline FSA Input */}
+                    <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-500">Gezahlte Steuern</div>
+                        <div
+                          className={`font-bold ${
+                            bank.taxesPaid > 1 ? 'text-amber-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {formatCurrency(bank.taxesPaid, ccy, privacyMode)}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-500">Stpfl. Erträge</div>
+                        <div className="font-semibold text-slate-200">
+                          {formatCurrency(bank.taxableIncomeEstimate, ccy, privacyMode)}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-500">
+                          {cfgFsa > 0 ? 'FSA genutzt' : 'Impl. freigestellt'}
+                        </div>
+                        <div className="font-semibold text-emerald-300">
+                          {formatCurrency(fsaUsedDisplay, ccy, privacyMode)}
+                          {fsaRem != null && fsaRem >= 1 && (
+                            <span className="text-[10px] text-sky-300 ml-1">
+                              ({Math.round(fsaRem)} € frei)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {isCurrentYear && (
+                        <label className="flex flex-col text-right">
+                          <span className="text-[10px] text-slate-500">Mein FSA (€)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={2000}
+                            step={50}
+                            value={cfgFsa > 0 ? cfgFsa : ''}
+                            placeholder="0"
+                            onChange={(e) => updateBankFsa(bank.entityId, e.target.value)}
+                            className="w-20 mt-0.5 px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-right text-xs text-slate-100 focus:outline-none focus:border-indigo-400"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Inline Actionable Sell Suggestions (always visible when relevant!) */}
+                  {liveSuggestions.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {liveSuggestions.map((sug, i) => (
+                        <div
+                          key={i}
+                          className={`rounded-xl px-3 py-2 text-[11px] leading-relaxed flex items-start gap-2 border ${
+                            sug.kind === 'CROSS_BANK_CERT_DEC15'
+                              ? 'bg-amber-500/10 border-amber-500/25 text-amber-200'
+                              : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                          }`}
+                        >
+                          <Sparkles
+                            className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                              sug.kind === 'CROSS_BANK_CERT_DEC15'
+                                ? 'text-amber-400'
+                                : 'text-emerald-400'
+                            }`}
+                          />
+                          <div>
+                            <strong className="font-semibold">{sug.title}:</strong> {sug.detail}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Expanded Per-Bank Breakdown & Depot FIFO Positions */}
+                {isOpen && (
+                  <div className="border-t border-slate-800/80 bg-slate-900/50 px-3.5 py-3 space-y-3 text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
+                      <div className="rounded-lg bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
+                        <div className="text-[10px] text-slate-400">Dividenden (stpfl.)</div>
+                        <div className="font-semibold text-slate-200">
+                          {formatCurrency(bank.dividendsTaxable, ccy, privacyMode)}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
+                        <div className="text-[10px] text-slate-400">Zinsen (Brutto)</div>
+                        <div className="font-semibold text-slate-200">
+                          {formatCurrency(bank.interestGross, ccy, privacyMode)}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
+                        <div className="text-[10px] text-slate-400">Aktien-Topf ({activeYear})</div>
+                        <div
+                          className={`font-semibold ${
+                            bank.realizedStockNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {formatCurrency(bank.realizedStockNet, ccy, privacyMode, { signed: true })}
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
+                        <div className="text-[10px] text-slate-400">ETF/Sonst. ({activeYear})</div>
+                        <div
+                          className={`font-semibold ${
+                            bank.realizedOtherNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {formatCurrency(bank.realizedOtherNet, ccy, privacyMode, { signed: true })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isCurrentYear && bank.openPositions.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                          Offene Positionen in diesem Depot (Depot-FIFO · {bank.openPositions.length})
+                        </div>
+                        <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 divide-y divide-slate-800/60 max-h-56 overflow-y-auto">
+                          {[...bank.openPositions]
+                            .sort((a, b) => Math.abs(b.unrealizedGain) - Math.abs(a.unrealizedGain))
+                            .slice(0, 12)
+                            .map((pos) => (
+                              <div
+                                key={`${pos.depotName}-${pos.securityUuid}`}
+                                className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-slate-200 font-medium truncate">{pos.name}</div>
+                                  <div className="text-[10px] text-slate-500">
+                                    {pos.pot} · Wert {formatCurrency(pos.marketValue, ccy, privacyMode, { compact: true })}
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <div
+                                    className={`font-semibold ${
+                                      pos.unrealizedGain >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                    }`}
+                                  >
+                                    {formatCurrency(pos.unrealizedGain, ccy, privacyMode, { signed: true })}
+                                  </div>
+                                  <div className="text-[10px] text-slate-500">
+                                    stpfl. {formatCurrency(pos.taxableGain, ccy, privacyMode, { signed: true })}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
 
