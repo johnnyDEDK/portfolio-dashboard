@@ -27,6 +27,7 @@ import {
   PORTFOLIO_SERIES_KEY,
   buildHoldingsComparison,
   computeVisibleSeriesReturn,
+  rankHoldingsByRangeReturn,
   type ComparisonChartMode,
 } from '../domain/holdingsComparison';
 import { formatCurrency, formatPercent, formatShortDate } from './Formatters';
@@ -60,6 +61,7 @@ export function HoldingsComparisonChart({
   onChangeSelectedIds,
 }: HoldingsComparisonChartProps) {
   const [range, setRange] = useState<TimeRangeKey>('1Y');
+  const [activePreset, setActivePreset] = useState<'top5' | 'best5' | 'worst5' | null>(null);
   const [preferredSingleMode, setPreferredSingleMode] = useState<ComparisonChartMode>('price');
   const [showPortfolio, setShowPortfolio] = useState(false);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
@@ -107,29 +109,40 @@ export function HoldingsComparisonChart({
     [activeHoldings]
   );
 
-  const applyPreset = (kind: 'top5' | 'best5' | 'worst5') => {
-    const pool = [...comparableActive];
+  const computePresetIds = (kind: 'top5' | 'best5' | 'worst5', targetRange: TimeRangeKey): string[] => {
     if (kind === 'top5') {
-      pool.sort((a, b) =>
+      const pool = [...comparableActive].sort((a, b) =>
         isClosedTab ? b.realizedGain - a.realizedGain : b.marketValue - a.marketValue
       );
-    } else if (kind === 'best5') {
-      pool.sort((a, b) =>
-        isClosedTab
-          ? (b.xirrPct ?? -999) - (a.xirrPct ?? -999)
-          : b.unrealizedGainPct - a.unrealizedGainPct
-      );
-    } else {
-      pool.sort((a, b) =>
-        isClosedTab
-          ? (a.xirrPct ?? 999) - (b.xirrPct ?? 999)
-          : a.unrealizedGainPct - b.unrealizedGainPct
-      );
+      return pool.slice(0, 5).map((h) => h.security.uuid);
     }
-    const next = pool.slice(0, 5).map((h) => h.security.uuid);
+    const ranked = rankHoldingsByRangeReturn(snapshot, comparableActive, targetRange);
+    if (kind === 'best5') {
+      return ranked.slice(0, 5).map((r) => r.holding.security.uuid);
+    }
+    // worst5: lowest return first
+    return [...ranked]
+      .reverse()
+      .slice(0, 5)
+      .map((r) => r.holding.security.uuid);
+  };
+
+  const applyPreset = (kind: 'top5' | 'best5' | 'worst5', targetRange: TimeRangeKey = range) => {
+    const next = computePresetIds(kind, targetRange);
     if (next.length > 0) {
+      setActivePreset(kind);
       onChangeSelectedIds(next);
       onOpenChange(true);
+    }
+  };
+
+  const handleRangeChange = (nextRange: TimeRangeKey) => {
+    setRange(nextRange);
+    if (activePreset === 'best5' || activePreset === 'worst5') {
+      const next = computePresetIds(activePreset, nextRange);
+      if (next.length > 0) {
+        onChangeSelectedIds(next);
+      }
     }
   };
 
@@ -143,6 +156,7 @@ export function HoldingsComparisonChart({
   };
 
   const toggleSecurity = (uuid: string) => {
+    setActivePreset(null);
     if (selectedIds.includes(uuid)) {
       onChangeSelectedIds(selectedIds.filter((id) => id !== uuid));
       if (focusedKey === uuid) setFocusedKey(null);
@@ -373,27 +387,39 @@ export function HoldingsComparisonChart({
 
       {/* Row 2: Timeframe Selector + Quick-Pick Presets & Inline Search Picker */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
-        <TimeRangeSelector value={range} onChange={setRange} />
+        <TimeRangeSelector value={range} onChange={handleRangeChange} />
 
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             onClick={() => applyPreset('top5')}
-            className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-950/70 hover:bg-slate-800 text-slate-300 border border-slate-800 transition-colors"
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+              activePreset === 'top5'
+                ? 'bg-indigo-500/20 text-indigo-200 border-indigo-400/50'
+                : 'bg-slate-950/70 hover:bg-slate-800 text-slate-300 border-slate-800'
+            }`}
           >
             Top 5
           </button>
           <button
             type="button"
             onClick={() => applyPreset('best5')}
-            className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-950/70 hover:bg-slate-800 text-emerald-300 border border-slate-800 transition-colors"
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+              activePreset === 'best5'
+                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
+                : 'bg-slate-950/70 hover:bg-slate-800 text-emerald-300 border-slate-800'
+            }`}
           >
             Beste 5
           </button>
           <button
             type="button"
             onClick={() => applyPreset('worst5')}
-            className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-950/70 hover:bg-slate-800 text-rose-300 border border-slate-800 transition-colors"
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+              activePreset === 'worst5'
+                ? 'bg-rose-500/20 text-rose-200 border-rose-400/50'
+                : 'bg-slate-950/70 hover:bg-slate-800 text-rose-300 border-slate-800'
+            }`}
           >
             Schlechteste 5
           </button>
@@ -498,6 +524,7 @@ export function HoldingsComparisonChart({
             <button
               type="button"
               onClick={() => {
+                setActivePreset(null);
                 onChangeSelectedIds([]);
                 setFocusedKey(null);
               }}

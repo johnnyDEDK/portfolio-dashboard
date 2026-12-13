@@ -5,6 +5,7 @@ import {
   PORTFOLIO_SERIES_KEY,
   buildHoldingsComparison,
   computeVisibleSeriesReturn,
+  rankHoldingsByRangeReturn,
 } from '../holdingsComparison';
 import type { PortfolioClient } from '../types';
 
@@ -135,5 +136,13 @@ describe('Depot Single & Multi-Stock Comparison Engine', () => {
     const zoomedSlice = res.rows.filter((r) => r.date >= '2025-06-01');
     const alphaZoomedRet = computeVisibleSeriesReturn(zoomedSlice, 'sec-a', 'indexed');
     expect(alphaZoomedRet).toBeCloseTo(25, 1);
+
+    // Preset ranking over '6M' (June -> Dec): Alpha +25% beats Beta -10%
+    const ranked6m = rankHoldingsByRangeReturn(snap, snap.holdings, '6M');
+    expect(ranked6m).toHaveLength(2);
+    expect(ranked6m[0].holding.security.uuid).toBe('sec-a');
+    expect(ranked6m[0].returnPct).toBeCloseTo(25, 1);
+    expect(ranked6m[1].holding.security.uuid).toBe('sec-b');
+    expect(ranked6m[1].returnPct).toBeCloseTo(-10, 1);
   });
 });

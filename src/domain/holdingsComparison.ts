@@ -318,6 +318,83 @@ export function buildHoldingsComparison(
 }
 
 /**
+ * Computes each holding's exact % return (in `snapshot.baseCurrency`) over the selected `TimeRangeKey`,
+ * using the exact same FX conversion and start-day baseline as `buildHoldingsComparison`.
+ * Used by "Beste 5" and "Schlechteste 5" presets so they always match the active timeframe!
+ */
+export function rankHoldingsByRangeReturn(
+  snapshot: PortfolioSnapshot,
+  holdings: SecurityHolding[],
+  range: TimeRangeKey
+): Array<{ holding: SecurityHolding; returnPct: number }> {
+  const converter = new CurrencyConverter(snapshot.baseCurrency, snapshot.client.transactions);
+  const asOfDay = isoToEpochDay(snapshot.asOfDate);
+
+  // Determine common endDay across all candidate holdings (matching chart's endDay)
+  let latestDay = 0;
+  for (const h of holdings) {
+    const prices = h.security.prices;
+    if (prices.length === 0) continue;
+    const d = isoToEpochDay(prices[prices.length - 1].date);
+    if (d > latestDay) latestDay = d;
+  }
+  const endDay = latestDay > 0 ? latestDay : asOfDay;
+
+  const ranked: Array<{ holding: SecurityHolding; returnPct: number }> = [];
+
+  for (const h of holdings) {
+    const sec = h.security;
+    if (sec.prices.length < 2) continue;
+
+    // Extract sorted valid prices
+    const pts: Array<{ day: number; close: number }> = [];
+    for (const p of sec.prices) {
+      if (!Number.isFinite(p.close) || p.close <= 0) continue;
+      pts.push({ day: isoToEpochDay(p.date), close: p.close });
+    }
+    if (pts.length < 2) continue;
+    pts.sort((a, b) => a.day - b.day);
+
+    const startDay = computeRangeStartDay(endDay, range, pts[0].day);
+
+    // Find baseline price on/before startDay, or first price inside [startDay, endDay]
+    let basePt: { day: number; close: number } | null = null;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      if (pts[i].day <= startDay) {
+        basePt = pts[i];
+        break;
+      }
+    }
+    if (!basePt) {
+      basePt = pts.find((p) => p.day >= startDay && p.day <= endDay) ?? null;
+    }
+
+    // Find latest price on/before endDay
+    let endPt: { day: number; close: number } | null = null;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      if (pts[i].day <= endDay) {
+        endPt = pts[i];
+        break;
+      }
+    }
+
+    if (!basePt || !endPt || endPt.day <= basePt.day) continue;
+
+    const baseInBase = converter.toBase(basePt.close, sec.currencyCode, basePt.day);
+    const endInBase = converter.toBase(endPt.close, sec.currencyCode, endPt.day);
+    if (!Number.isFinite(baseInBase) || baseInBase <= 0 || !Number.isFinite(endInBase)) continue;
+
+    const returnPct = ((endInBase / baseInBase) - 1) * 100;
+    if (Number.isFinite(returnPct)) {
+      ranked.push({ holding: h, returnPct });
+    }
+  }
+
+  ranked.sort((a, b) => b.returnPct - a.returnPct);
+  return ranked;
+}
+
+/**
  * Computes the dynamic % return across the currently visible (possibly zoomed) chart rows
  * for a given series key.
  */
