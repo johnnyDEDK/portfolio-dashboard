@@ -1,16 +1,24 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
+  Check,
   ChevronDown,
   ChevronUp,
+  GitCompareArrows,
   Search,
   Landmark,
   LineChart as LineChartIcon,
   Sparkles,
 } from 'lucide-react';
 import type { PortfolioSnapshot, SecurityHolding } from '../domain/types';
+import { COMPARE_PALETTE, MAX_COMPARE_SECURITIES } from '../domain/holdingsComparison';
 import { formatCurrency, formatPercent, formatShares } from '../components/Formatters';
 import { InfoTip } from '../components/InfoTip';
+import { HoldingsComparisonChart } from '../components/HoldingsComparisonChart';
 import { SecurityDetailModal } from '../components/SecurityDetailModal';
+import { loadPref, savePref } from '../storage/db';
+
+const DEPOT_COMPARE_PREF_KEY = 'depot_compare_v1';
 
 type SortKey = 'marketValue' | 'xirrPct' | 'xirrExDivPct' | 'unrealizedGainPct' | 'unrealizedGain' | 'dayChangePct' | 'dividends' | 'name';
 
@@ -30,9 +38,73 @@ export function HoldingsDashboard({
   const [showClosed, setShowClosed] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [detailHolding, setDetailHolding] = useState<SecurityHolding | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [workbenchInView, setWorkbenchInView] = useState(true);
+  const workbenchRef = useRef<HTMLDivElement>(null);
 
   const ccy = snapshot.baseCurrency;
   const sourceList = showClosed ? snapshot.closedHoldings : snapshot.holdings;
+
+  // Restore saved comparison selection (filtering to securities that exist in this snapshot)
+  useEffect(() => {
+    const validIds = new Set<string>([
+      ...snapshot.holdings.filter((h) => h.security.prices.length >= 2).map((h) => h.security.uuid),
+      ...snapshot.closedHoldings
+        .filter((h) => h.security.prices.length >= 2)
+        .map((h) => h.security.uuid),
+    ]);
+    void loadPref<string[] | null>(DEPOT_COMPARE_PREF_KEY, null).then((saved) => {
+      if (Array.isArray(saved) && saved.length > 0) {
+        const cleaned = saved.filter((id) => validIds.has(id)).slice(0, MAX_COMPARE_SECURITIES);
+        if (cleaned.length > 0) setCompareIds(cleaned);
+      }
+    });
+  }, [snapshot]);
+
+  // Track whether the top comparison workbench is scrolled out of view (for the mobile/scroll jump pill)
+  useEffect(() => {
+    const el = workbenchRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setWorkbenchInView(entry.isIntersecting),
+      { threshold: 0.05 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [compareOpen]);
+
+  const updateCompareIds = (next: string[]) => {
+    const capped = Array.from(new Set(next)).slice(0, MAX_COMPARE_SECURITIES);
+    setCompareIds(capped);
+    void savePref(DEPOT_COMPARE_PREF_KEY, capped);
+  };
+
+  const scrollToWorkbench = () => {
+    workbenchRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleRowToggleCompare = (uuid: string) => {
+    if (compareIds.includes(uuid)) {
+      updateCompareIds(compareIds.filter((id) => id !== uuid));
+    } else if (compareIds.length < MAX_COMPARE_SECURITIES) {
+      updateCompareIds([...compareIds, uuid]);
+      if (!compareOpen) {
+        setCompareOpen(true);
+        if (!workbenchInView) {
+          requestAnimationFrame(() => scrollToWorkbench());
+        }
+      }
+    }
+  };
+
+  const handleOpenInCompare = (uuid: string) => {
+    if (!compareIds.includes(uuid) && compareIds.length < MAX_COMPARE_SECURITIES) {
+      updateCompareIds([...compareIds, uuid]);
+    }
+    setCompareOpen(true);
+    requestAnimationFrame(() => scrollToWorkbench());
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -74,6 +146,19 @@ export function HoldingsDashboard({
 
   return (
     <div className="space-y-4">
+      {/* Collapsible Inline Stock Development & Multi-Stock Comparison Workbench */}
+      <div ref={workbenchRef} className="scroll-mt-4">
+        <HoldingsComparisonChart
+          snapshot={snapshot}
+          activeHoldings={sourceList}
+          isClosedTab={showClosed}
+          open={compareOpen}
+          onOpenChange={setCompareOpen}
+          selectedIds={compareIds}
+          onChangeSelectedIds={updateCompareIds}
+        />
+      </div>
+
       {/* Controls */}
       <div className="space-y-2.5">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -152,22 +237,39 @@ export function HoldingsDashboard({
             Keine passenden Wertpapiere gefunden.
           </div>
         ) : (
-          filtered.map((h) => (
-            <HoldingRow
-              key={h.security.uuid}
-              holding={h}
-              ccy={ccy}
-              privacyMode={privacyMode}
-              isClosed={showClosed}
-              sortBy={sortBy}
-              expanded={expandedId === h.security.uuid}
-              onToggle={() =>
-                setExpandedId((prev) => (prev === h.security.uuid ? null : h.security.uuid))
-              }
-              onOpenDetail={() => setDetailHolding(h)}
-              onOpenResearch={!showClosed && onOpenResearch ? () => onOpenResearch(h.security.uuid) : undefined}
-            />
-          ))
+          filtered.map((h) => {
+            const compareIndex = compareIds.indexOf(h.security.uuid);
+            const compareColor =
+              compareIndex >= 0
+                ? COMPARE_PALETTE[compareIndex % COMPARE_PALETTE.length]
+                : null;
+            const canCompare =
+              h.security.prices.length >= 2 &&
+              (compareIndex >= 0 || compareIds.length < MAX_COMPARE_SECURITIES);
+            return (
+              <HoldingRow
+                key={h.security.uuid}
+                holding={h}
+                ccy={ccy}
+                privacyMode={privacyMode}
+                isClosed={showClosed}
+                sortBy={sortBy}
+                expanded={expandedId === h.security.uuid}
+                compareColor={compareColor}
+                canCompare={canCompare}
+                atCompareLimit={compareIndex < 0 && compareIds.length >= MAX_COMPARE_SECURITIES}
+                onToggleCompare={() => handleRowToggleCompare(h.security.uuid)}
+                onOpenInCompare={() => handleOpenInCompare(h.security.uuid)}
+                onToggle={() =>
+                  setExpandedId((prev) => (prev === h.security.uuid ? null : h.security.uuid))
+                }
+                onOpenDetail={() => setDetailHolding(h)}
+                onOpenResearch={
+                  !showClosed && onOpenResearch ? () => onOpenResearch(h.security.uuid) : undefined
+                }
+              />
+            );
+          })
         )}
       </div>
 
@@ -176,7 +278,36 @@ export function HoldingsDashboard({
         snapshot={snapshot}
         privacyMode={privacyMode}
         onClose={() => setDetailHolding(null)}
+        onCompare={handleOpenInCompare}
       />
+
+      {/* Scroll-aware floating jump pill when selections exist and workbench is scrolled out of view */}
+      {compareIds.length > 0 && !workbenchInView && (
+        <div className="fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setCompareOpen(true);
+              requestAnimationFrame(() => scrollToWorkbench());
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-600/95 hover:bg-indigo-500 text-white text-xs font-semibold shadow-2xl shadow-indigo-950/80 border border-indigo-400/40 backdrop-blur-md transition-colors"
+          >
+            <span className="inline-flex items-center -space-x-1">
+              {compareIds.slice(0, 4).map((id, i) => (
+                <span
+                  key={id}
+                  className="w-2.5 h-2.5 rounded-full ring-1 ring-indigo-950"
+                  style={{ backgroundColor: COMPARE_PALETTE[i % COMPARE_PALETTE.length] }}
+                />
+              ))}
+            </span>
+            <span className="tabular-nums">
+              {compareIds.length} im Chart · Nach oben
+            </span>
+            <ArrowUp className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Cash Accounts */}
       {activeAccounts.length > 0 && (
@@ -286,6 +417,11 @@ function HoldingRow({
   isClosed,
   sortBy,
   expanded,
+  compareColor,
+  canCompare,
+  atCompareLimit,
+  onToggleCompare,
+  onOpenInCompare,
   onToggle,
   onOpenDetail,
   onOpenResearch,
@@ -296,6 +432,11 @@ function HoldingRow({
   isClosed: boolean;
   sortBy: SortKey;
   expanded: boolean;
+  compareColor: string | null;
+  canCompare: boolean;
+  atCompareLimit: boolean;
+  onToggleCompare: () => void;
+  onOpenInCompare: () => void;
   onToggle: () => void;
   onOpenDetail: () => void;
   onOpenResearch?: () => void;
@@ -303,14 +444,63 @@ function HoldingRow({
   const gain = isClosed ? h.realizedGain : h.unrealizedGain;
   const gainPos = gain >= 0;
   const sortBadge = getActiveSortBadge(h, sortBy, ccy, privacyMode, isClosed);
+  const isCompared = compareColor != null;
 
   return (
-    <div className="rounded-2xl bg-slate-900/90 border border-slate-800/80 overflow-hidden transition-colors hover:border-slate-700">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="w-full p-3.5 sm:p-4 text-left flex items-center justify-between gap-3"
-      >
+    <div
+      className={`rounded-2xl bg-slate-900/90 border overflow-hidden transition-colors ${
+        isCompared
+          ? 'border-indigo-500/45 shadow-sm shadow-indigo-500/10'
+          : 'border-slate-800/80 hover:border-slate-700'
+      }`}
+    >
+      <div className="flex items-stretch">
+        {/* 1-Tap Per-Row Compare Toggle */}
+        <button
+          type="button"
+          disabled={!canCompare}
+          onClick={onToggleCompare}
+          aria-label={
+            isCompared
+              ? `${h.security.name} aus Kursvergleich entfernen`
+              : `${h.security.name} im Kursvergleich anzeigen`
+          }
+          title={
+            h.security.prices.length < 2
+              ? 'Keine historischen Kursdaten vorhanden'
+              : atCompareLimit
+              ? `Max. ${MAX_COMPARE_SECURITIES} Wertpapiere gleichzeitig`
+              : isCompared
+              ? 'Aus dem Kursvergleich entfernen'
+              : 'Im Kursvergleich anzeigen'
+          }
+          className={`pl-3 pr-1.5 sm:pl-3.5 sm:pr-2 flex items-center justify-center shrink-0 transition-colors ${
+            !canCompare
+              ? 'opacity-35 cursor-not-allowed'
+              : 'hover:bg-slate-800/60 cursor-pointer'
+          }`}
+        >
+          <span
+            className={`w-6 h-6 rounded-lg border flex items-center justify-center transition-all ${
+              isCompared
+                ? 'border-transparent text-slate-950 shadow-sm'
+                : 'border-slate-700/90 bg-slate-950/60 text-slate-400 hover:text-indigo-300 hover:border-indigo-500/50'
+            }`}
+            style={isCompared ? { backgroundColor: compareColor } : undefined}
+          >
+            {isCompared ? (
+              <Check className="w-3.5 h-3.5 stroke-[3]" />
+            ) : (
+              <GitCompareArrows className="w-3.5 h-3.5" />
+            )}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex-1 min-w-0 py-3.5 pr-3.5 pl-1.5 sm:py-4 sm:pr-4 sm:pl-2 text-left flex items-center justify-between gap-3"
+        >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2">
             <span className="text-sm font-semibold text-slate-100 truncate">{h.security.name}</span>
@@ -385,6 +575,7 @@ function HoldingRow({
           )}
         </div>
       </button>
+      </div>
 
       {expanded && (
         <div className="px-4 pb-4 pt-2 border-t border-slate-800/80 bg-slate-950/40 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -520,6 +711,20 @@ function HoldingRow({
               <LineChartIcon className="w-3.5 h-3.5" />
               Kurschart, Kauf-/Verkaufspunkte &amp; Buchungen öffnen
             </button>
+            {h.security.prices.length >= 2 && (
+              <button
+                type="button"
+                onClick={onOpenInCompare}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  isCompared
+                    ? 'bg-sky-500/15 hover:bg-sky-500/25 border-sky-500/40 text-sky-200'
+                    : 'bg-slate-800/90 hover:bg-slate-800 border-slate-700 text-slate-200'
+                }`}
+              >
+                <GitCompareArrows className="w-3.5 h-3.5" />
+                {isCompared ? 'Im Vergleich öffnen' : 'Im Vergleich zeigen'}
+              </button>
+            )}
             {onOpenResearch && (
               <button
                 type="button"

@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { X } from 'lucide-react';
+import { GitCompareArrows, X } from 'lucide-react';
 import type { PortfolioSnapshot, SecurityHolding, TransactionType } from '../domain/types';
 import {
   formatCurrency,
@@ -26,6 +26,7 @@ interface SecurityDetailModalProps {
   snapshot: PortfolioSnapshot;
   privacyMode: boolean;
   onClose: () => void;
+  onCompare?: (securityUuid: string) => void;
 }
 
 const TX_LABELS: Record<TransactionType, string> = {
@@ -58,6 +59,7 @@ export function SecurityDetailModal({
   snapshot,
   privacyMode,
   onClose,
+  onCompare,
 }: SecurityDetailModalProps) {
   const secTxs = useMemo(() => {
     if (!holding) return [];
@@ -163,14 +165,30 @@ export function SecurityDetailModal({
                 .join(' · ') || holding.security.currencyCode}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
-            aria-label="Schließen"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onCompare && holding.security.prices.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCompare(holding.security.uuid);
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-xs font-semibold text-indigo-300 transition-colors"
+                title="In den Depot-Kursvergleich übernehmen"
+              >
+                <GitCompareArrows className="w-3.5 h-3.5" />
+                <span>Vergleichen</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+              aria-label="Schließen"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable body */}
