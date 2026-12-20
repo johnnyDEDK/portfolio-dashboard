@@ -328,7 +328,12 @@ export function evaluatePortfolioHoldings(
       0
     );
 
-    const stockLossPotEur = bankExistingStockLoss + bankHarvestableStockLoss;
+    // Prevent double-counting (§ 43a Abs. 3 EStG):
+    // If THIS bank already has positive realized stock gains YTD, harvesting open stock losses at THIS bank
+    // is AUTOMATICALLY consumed first to refund tax on those YTD gains — only the excess remains for trimming winners!
+    const bankYtdStockGain = Math.max(0, bank.realizedStockNet);
+    const stockLossAvailableForTrimEur =
+      bankExistingStockLoss + Math.max(0, bankHarvestableStockLoss - bankYtdStockGain);
     const otherLossPotEur = bankExistingOtherLoss + bankHarvestableOtherLossTaxable;
 
     bankPoolById.set(bank.entityId, {
@@ -337,10 +342,10 @@ export function evaluatePortfolioHoldings(
       configuredFsaEur,
       impliedFsaUsedEur: bank.impliedFsaUsed,
       remainingFsaEur,
-      stockLossPotEur,
+      stockLossPotEur: stockLossAvailableForTrimEur,
       otherLossPotEur,
-      combinedPotForStocksEur: stockLossPotEur + otherLossPotEur,
-      realizedStockGainEur: Math.max(0, bank.realizedStockNet),
+      combinedPotForStocksEur: stockLossAvailableForTrimEur + otherLossPotEur,
+      realizedStockGainEur: bankYtdStockGain,
       realizedLossTotalEur: bankExistingStockLoss + bankExistingOtherLoss,
       taxableIncomeEur: bank.taxableIncomeEstimate,
       topStockLossNames: bankStockLosers.slice(0, 3).map((p) => p.name),
@@ -354,14 +359,19 @@ export function evaluatePortfolioHoldings(
     }
   }
 
-  // Detect banks that need a Dec-15 Verlustbescheinigung (realized loss at bank A, taxable gains/tax at bank B)
+  // Detect German domestic withholding banks that need a Dec-15 Verlustbescheinigung
+  // (ONLY for German withholding institutions § 43a Abs. 3 S. 4 EStG, and ONLY before Dec 15!)
+  const isPastDec15 = snapshot.asOfDate > `${taxCockpit.taxYear}-12-15`;
   const crossBankDec15AlertBanks: string[] = [];
   const totalRemainingFsaEur = Array.from(bankPoolById.values()).reduce(
     (s, b) => s + b.remainingFsaEur,
     0
   );
-  for (const bank of bankPoolById.values()) {
-    if (bank.realizedLossTotalEur >= 100) {
+  if (!isPastDec15) {
+    for (const rawBank of currentYearBanks) {
+      if (!rawBank.isGermanWithholdingBroker) continue;
+      const bank = bankPoolById.get(rawBank.entityId);
+      if (!bank || bank.realizedLossTotalEur < 100) continue;
       const hasOtherBankWithGains = Array.from(bankPoolById.values()).some(
         (other) => other.id !== bank.id && other.taxableIncomeEur >= 200
       );
@@ -371,16 +381,17 @@ export function evaluatePortfolioHoldings(
     }
   }
 
-  // German § 20 Abs. 6 EStG loss-pot pools (sum of ACTUAL remaining bank-level loss pots after bank-internal netting!):
+  // German § 20 Abs. 6 EStG loss-pot pools (ONLY German withholding banks; foreign P2P/brokers go directly to Anlage KAP!):
   // - Aktien-Verlusttopf: ONLY offsettable against single-stock gains
   // - Sonstiger Verlusttopf: offsettable against ETFs, dividends, interest AND single-stock gains!
+  const germanBanks = currentYearBanks.filter((b) => b.isGermanWithholdingBroker);
   const existingStockLossPotEur =
-    currentYearBanks.length > 0
-      ? currentYearBanks.reduce((s, b) => s + computeRemainingBankLossPots(b).remainingStockLossPot, 0)
+    germanBanks.length > 0
+      ? germanBanks.reduce((s, b) => s + computeRemainingBankLossPots(b).remainingStockLossPot, 0)
       : Math.max(0, -taxCockpit.ytdRealizedStockNet);
   const existingOtherLossPotEur =
-    currentYearBanks.length > 0
-      ? currentYearBanks.reduce((s, b) => s + computeRemainingBankLossPots(b).remainingOtherLossPot, 0)
+    germanBanks.length > 0
+      ? germanBanks.reduce((s, b) => s + computeRemainingBankLossPots(b).remainingOtherLossPot, 0)
       : Math.max(
           0,
           -(
@@ -443,6 +454,7 @@ export function evaluatePortfolioHoldings(
     let cryptoTaxFreeSharePct: number | undefined;
     let cryptoNextUnlockDate: string | null | undefined;
     let cryptoDaysToNextUnlock: number | null | undefined;
+    let cryptoLockedGainEur = 0;
 
     if (isCrypto) {
       const cTax = cryptoTaxByUuid.get(holding.security.uuid);
@@ -453,13 +465,16 @@ export function evaluatePortfolioHoldings(
         const lockedLots = cTax.lots.filter((l) => !l.isTaxFree);
         cryptoDaysToNextUnlock =
           lockedLots.length > 0 ? Math.min(...lockedLots.map((l) => l.daysUntilTaxFree)) : null;
-        // Only unrealized gain on STILL-LOCKED lots (< 1 year) triggers income tax!
-        const lockedGain = lockedLots.reduce((s, l) => s + l.unrealizedGain, 0);
-        if (lockedGain > 0) {
-          estimatedTaxOnFullSaleEur = lockedGain * effectiveRate;
+        // Only unrealized gain on STILL-LOCKED lots (< 1 year) triggers income tax (§ 23 EStG)!
+        cryptoLockedGainEur = lockedLots.reduce((s, l) => s + l.unrealizedGain, 0);
+        if (cryptoLockedGainEur > 0) {
+          estimatedTaxOnFullSaleEur = cryptoLockedGainEur * effectiveRate;
         }
-      } else if (holding.unrealizedGain > 0) {
-        estimatedTaxOnFullSaleEur = holding.unrealizedGain * effectiveRate;
+      } else {
+        cryptoLockedGainEur = holding.unrealizedGain;
+        if (holding.unrealizedGain > 0) {
+          estimatedTaxOnFullSaleEur = holding.unrealizedGain * effectiveRate;
+        }
       }
     } else {
       if (holding.unrealizedGain > 0) {
@@ -666,11 +681,27 @@ export function evaluatePortfolioHoldings(
       taxOptimizationTip = `Bank-Silo-Hinweis (§ 43a EStG): Im Depot${bankLabel} liegt kein Verlusttopf/Rest-FSA. Bei einer anderen Bank existieren zwar ~${Math.round(
         crossBankLossPotEur
       ).toLocaleString('de-DE')} € passende Verluste — eine Verrechnung klappt aber nur per Verlustbescheinigung (Antrag bis 15.12.) über die Anlage KAP.`;
-    } else if (isCrypto && cryptoDaysToNextUnlock != null && cryptoDaysToNextUnlock <= 90) {
-      taxOptimizationTip = `§ 23 EStG Countdown: Nächste Krypto-Tranche wird in ${cryptoDaysToNextUnlock} Tagen (${cryptoNextUnlockDate}) zu 100 % steuerfrei — Verkauf unbedingt aufschieben!`;
+    } else if (
+      isCrypto &&
+      cryptoLockedGainEur > 50 &&
+      cryptoDaysToNextUnlock != null &&
+      cryptoDaysToNextUnlock <= 90
+    ) {
+      taxOptimizationTip = `§ 23 EStG Countdown: Nächste Krypto-Tranche im Gewinn wird in ${cryptoDaysToNextUnlock} Tagen (${cryptoNextUnlockDate}) zu 100 % steuerfrei — Verkauf unbedingt aufschieben!`;
+    } else if (
+      isCrypto &&
+      cryptoLockedGainEur < -50 &&
+      cryptoDaysToNextUnlock != null &&
+      cryptoDaysToNextUnlock <= 90
+    ) {
+      taxOptimizationTip = `§ 23 EStG Verlust-Harvesting (Frist läuft am ${cryptoNextUnlockDate} ab!): Buchverlust von ~${Math.round(
+        Math.abs(cryptoLockedGainEur)
+      ).toLocaleString('de-DE')} € innerhalb der 1-Jahres-Frist verfällt nach Ablauf für immer — Verkauf (ggf. mit direktem Rückkauf) sichert den §-23-Verlustvortrag!`;
     } else if (isCrypto && (cryptoTaxFreeSharePct ?? 0) >= 99) {
       taxOptimizationTip =
-        '100 % steuerfrei nach § 23 EStG (> 1 Jahr Haltedauer) — Rebalancing oder Gewinnmitnahme jederzeit ohne Steuerabzug möglich.';
+        holding.unrealizedGain >= 0
+          ? '100 % steuerfrei nach § 23 EStG (> 1 Jahr Haltedauer) — Rebalancing oder Gewinnmitnahme jederzeit ohne Steuerabzug möglich.'
+          : '100 % steuerfrei nach § 23 EStG (> 1 Jahr Haltedauer) — Verkauf ist komplett steuerneutral (weder Steuerlast noch nutzbarer Verlustvortrag).';
     }
 
     const taxImpact: HoldingTaxImpact = {
@@ -722,8 +753,19 @@ export function evaluatePortfolioHoldings(
     const hasHeavyTaxLockGross = taxDragPctOfValue >= 7.5 || reinvestmentHurdlePct >= 8.5;
     const lossPotUnlocksSale = hasHeavyTaxLockGross && effHurdleAfterPotPct < 4.5 && taxSavingsViaLossPotEur >= 100;
     const hasHeavyTaxLock = hasHeavyTaxLockGross && !lossPotUnlocksSale;
+    // § 23 EStG Crypto:
+    // - Tax-lock ONLY applies when locked lots (< 1Y) are in a GAIN (waiting makes gain 100% tax-free!).
+    // - When locked lots (< 1Y) are in a LOSS, there is NO tax lock — selling BEFORE the 1Y deadline harvests a § 23 loss carryforward!
     const cryptoNearUnlock =
-      isCrypto && cryptoDaysToNextUnlock != null && cryptoDaysToNextUnlock <= 90;
+      isCrypto &&
+      cryptoLockedGainEur > 50 &&
+      cryptoDaysToNextUnlock != null &&
+      cryptoDaysToNextUnlock <= 90;
+    const cryptoLossExpiringSoon =
+      isCrypto &&
+      cryptoLockedGainEur < -50 &&
+      cryptoDaysToNextUnlock != null &&
+      cryptoDaysToNextUnlock <= 90;
 
     const fundamentallyWeak =
       (base.hasFundamentals && base.compositeScore < 46) ||
@@ -768,7 +810,13 @@ export function evaluatePortfolioHoldings(
         holdingAction = 'SELL_CANDIDATE';
         holdingActionLabel = 'Verkauf prüfen';
         holdingActionReason =
-          taxLossCreditEur >= 30
+          cryptoLossExpiringSoon
+            ? `Schwaches Chance-Risiko-Profil (${base.compositeScore}/100) im Buchverlust (< 1J) — Verkauf vor dem ${cryptoNextUnlockDate} sichert ~${Math.round(
+                Math.abs(cryptoLockedGainEur)
+              ).toLocaleString('de-DE')} € §-23-Verlustvortrag, bevor die Frist verfällt!`
+            : isCrypto && (cryptoTaxFreeSharePct ?? 0) >= 99
+            ? `Schwaches Chance-Risiko-Profil (${base.compositeScore}/100) — nach > 1 Jahr Haltedauer (§ 23 EStG) komplett steuerneutral umschichtbar (kein Steuerabzug, kein Verlustvortrag).`
+            : taxLossCreditEur >= 30
             ? `Schwaches Chance-Risiko-Profil (${base.compositeScore}/100) im Buchverlust — Verkauf aktiviert ~${Math.round(
                 taxLossCreditEur
               )} € Steuervorteil (${taxClassInfo.taxClass === 'STOCK' ? 'Aktien-Topf' : 'Sonstiger Topf'}).`

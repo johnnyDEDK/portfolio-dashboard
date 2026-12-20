@@ -1,5 +1,11 @@
 import type { LiveEtfData } from '../etfDataMapper';
 import type { SecurityFundamentals } from '../fundamentalsMapper';
+import {
+  ACCOUNT_CATEGORY_LABELS,
+  classifyAccountCategory,
+  isLiquidCashCategory,
+  type AccountCategory,
+} from '../accountClassification';
 import { computeLookThroughReport, type LookThroughOverride } from '../lookthrough';
 import { evaluatePortfolioHoldings } from '../portfolioAdvisor';
 import { pickDefaultBenchmarkIds } from '../benchmark';
@@ -64,6 +70,11 @@ export interface PortfolioAiContext {
     securitiesValue: number | null;
     cashValue: number | null;
     cashSharePct: number;
+    /** True liquid cash (excludes Robo-Advisors & illiquid P2P modeled as PP Accounts) */
+    liquidCashValue: number | null;
+    liquidCashSharePct: number;
+    roboAdvisorAccountsValue: number | null;
+    p2pIlliquidAccountsValue: number | null;
     investedCapital: number | null;
     openCostBasisTotal: number | null;
     unrealizedGain: number | null;
@@ -113,6 +124,8 @@ export interface PortfolioAiContext {
     cashAccounts: Array<{
       name: string;
       currency: string;
+      category: AccountCategory;
+      categoryLabel: string;
       balanceInBase: number | null;
     }>;
     closedSummary: {
@@ -484,6 +497,20 @@ export function collectPortfolioAiContext(
     },
   };
 
+  // Classify PP accounts so Robo-Advisors (Allvest/Quirion) & illiquid P2P (Mintos/Crowdestor) are separated from true liquid cash
+  const linkedRefAccUuids = new Set(
+    snapshot.client.portfolios.map((p) => p.referenceAccountUuid).filter(Boolean)
+  );
+  let liquidCashRaw = 0;
+  let roboAdvisorRaw = 0;
+  let p2pIlliquidRaw = 0;
+  for (const a of snapshot.accounts) {
+    const cat = classifyAccountCategory(a.account.name, linkedRefAccUuids.has(a.account.uuid));
+    if (isLiquidCashCategory(cat)) liquidCashRaw += a.balanceInBase;
+    else if (cat === 'ROBO_ADVISOR') roboAdvisorRaw += a.balanceInBase;
+    else if (cat === 'P2P_ILLIQUID') p2pIlliquidRaw += a.balanceInBase;
+  }
+
   // 1. Overview & Multi-Horizon Performance
   if (sections.has('overview')) {
     const ranges: TimeRangeKey[] = ['1M', '3M', '6M', 'YTD', '1Y', '3Y', '5Y', 'ALL'];
@@ -492,6 +519,10 @@ export function collectPortfolioAiContext(
       securitiesValue: amt(perfAll.securitiesValue),
       cashValue: amt(perfAll.cashValue),
       cashSharePct: rNum((perfAll.cashValue / totalPortfolioValue) * 100, 1),
+      liquidCashValue: amt(liquidCashRaw),
+      liquidCashSharePct: rNum((liquidCashRaw / totalPortfolioValue) * 100, 1),
+      roboAdvisorAccountsValue: amt(roboAdvisorRaw),
+      p2pIlliquidAccountsValue: amt(p2pIlliquidRaw),
       investedCapital: amt(perfAll.investedCapital),
       openCostBasisTotal: amt(perfAll.openCostBasisTotal),
       unrealizedGain: amt(perfAll.unrealizedGain),
@@ -551,11 +582,19 @@ export function collectPortfolioAiContext(
       })),
       cashAccounts: snapshot.accounts
         .filter((a) => Math.abs(a.balanceInBase) > 0.01)
-        .map((a) => ({
-          name: a.account.name,
-          currency: a.account.currencyCode,
-          balanceInBase: amt(a.balanceInBase),
-        })),
+        .map((a) => {
+          const category = classifyAccountCategory(
+            a.account.name,
+            linkedRefAccUuids.has(a.account.uuid)
+          );
+          return {
+            name: a.account.name,
+            currency: a.account.currencyCode,
+            category,
+            categoryLabel: ACCOUNT_CATEGORY_LABELS[category],
+            balanceInBase: amt(a.balanceInBase),
+          };
+        }),
       closedSummary: {
         count: snapshot.closedHoldings.length,
         totalRealizedGain: amt(totalClosedRealized),

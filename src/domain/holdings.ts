@@ -257,15 +257,22 @@ export function calculateHoldingsAndAccounts(
     }
 
     // Per-security annualized XIRR (incl. dividends vs. excl. dividends)
+    // Require >= 30 days holding duration so short-term trades don't explode into +700% annualization artifacts!
     const xirrFlows = [...acc.cashflows];
     const xirrFlowsExDiv = [...acc.cashflowsExDiv];
     if (isOpen && marketValue > 0.01) {
       xirrFlows.push({ day: asOfEpochDay, amount: marketValue });
       xirrFlowsExDiv.push({ day: asOfEpochDay, amount: marketValue });
     }
-    const rawXirr = computeXirr(xirrFlows);
+    const minFlowDay =
+      xirrFlows.length > 0 ? Math.min(...xirrFlows.map((f) => f.day)) : asOfEpochDay;
+    const maxFlowDay =
+      xirrFlows.length > 0 ? Math.max(...xirrFlows.map((f) => f.day)) : asOfEpochDay;
+    const hasMinHoldingPeriod = maxFlowDay - minFlowDay >= 30;
+
+    const rawXirr = hasMinHoldingPeriod ? computeXirr(xirrFlows) : null;
     const xirrPct = rawXirr != null && Math.abs(rawXirr) < 10 ? rawXirr * 100 : null;
-    const rawXirrExDiv = computeXirr(xirrFlowsExDiv);
+    const rawXirrExDiv = hasMinHoldingPeriod ? computeXirr(xirrFlowsExDiv) : null;
     const xirrExDivPct =
       rawXirrExDiv != null && Math.abs(rawXirrExDiv) < 10 ? rawXirrExDiv * 100 : null;
 

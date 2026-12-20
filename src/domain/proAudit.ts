@@ -1,4 +1,5 @@
 import { CurrencyConverter, epochDayToIso, getPriceOnOrBefore, isoToEpochDay } from './currency';
+import { isGermanWithholdingInstitution } from './accountClassification';
 import { classifySecurityLookThrough } from './lookthrough';
 import { computeXirr, type DailyState, PerformanceCalculator } from './performance';
 import type {
@@ -121,6 +122,8 @@ export interface BankTaxActionSuggestion {
 export interface BankTaxEntityBreakdown {
   entityId: string;
   name: string;
+  /** True for German domestic withholding institutions (§ 43a EStG); false for foreign P2P/brokers (Mintos, eToro, IBKR, Equate, etc.) */
+  isGermanWithholdingBroker: boolean;
   depotNames: string[];
   accountNames: string[];
   dividendsTaxable: number;
@@ -682,7 +685,8 @@ export function computeRemainingBankLossPots(
 export function computeBankSellAdvice(
   bank: BankTaxEntityBreakdown,
   userFsaEur: number | null,
-  allBanks: BankTaxEntityBreakdown[]
+  allBanks: BankTaxEntityBreakdown[],
+  asOfDate?: string
 ): BankTaxActionSuggestion[] {
   const out: BankTaxActionSuggestion[] = [];
 
@@ -797,13 +801,17 @@ export function computeBankSellAdvice(
   }
 
   // 3) Cross-Bank Loss Certificate Hint (Deadline Dec 15!)
-  // Only trigger if a REAL un-offset loss pot remains at this bank after bank-internal § 20 Abs. 6 EStG netting!
+  // ONLY valid for German domestic withholding institutions (§ 43a Abs. 3 S. 4 EStG) AND before Dec 15!
+  // Foreign P2P/brokers (e.g. Mintos, Crowdestor, eToro, IBKR) do NOT issue Verlustbescheinigungen (always Anlage KAP).
+  const refDate = asOfDate || new Date().toISOString().slice(0, 10);
+  const refYear = refDate.slice(0, 4);
+  const isPastDec15 = refDate > `${refYear}-12-15`;
   const { remainingStockLossPot, remainingOtherLossPot } = computeRemainingBankLossPots(bank);
   const hasRealizedLossHere = remainingStockLossPot >= 80 || remainingOtherLossPot >= 80;
   const otherTaxPayingBank = allBanks.find(
     (b) => b.entityId !== bank.entityId && b.taxesPaid >= 50
   );
-  if (hasRealizedLossHere && otherTaxPayingBank) {
+  if (bank.isGermanWithholdingBroker && !isPastDec15 && hasRealizedLossHere && otherTaxPayingBank) {
     const potParts: string[] = [];
     if (remainingStockLossPot >= 80) {
       potParts.push(`Aktien-Verlusttopf ${Math.round(remainingStockLossPot).toLocaleString('de-DE')} €`);
@@ -1203,9 +1211,16 @@ function computeGermanTaxReport(
         .filter((p) => p.pot === 'Sonstiger Topf (ETF)' && p.unrealizedGain <= -50)
         .reduce((s, p) => s + Math.abs(p.unrealizedGain), 0);
 
+      const bankDisplayName = meta?.name ?? 'Konto / Depot';
+      const isGermanWithholdingBroker = isGermanWithholdingInstitution(
+        bankDisplayName,
+        acc.taxesPaid > 0.01
+      );
+
       banks.push({
         entityId,
-        name: meta?.name ?? 'Konto / Depot',
+        name: bankDisplayName,
+        isGermanWithholdingBroker,
         depotNames: meta ? [...meta.depotNames] : [],
         accountNames: meta ? [...meta.accountNames] : [],
         dividendsTaxable: acc.dividendsTaxable,
@@ -1230,23 +1245,28 @@ function computeGermanTaxReport(
 
     // Populate default bank-specific sell advice & cross-bank hints
     const crossBankHints: string[] = [];
+    const asOfIso = epochDayToIso(asOfEpochDay);
+    const isPastDec15 = asOfIso > `${taxYear}-12-15`;
     if (yr === taxYear) {
       for (const b of banks) {
-        b.suggestions = computeBankSellAdvice(b, null, banks);
+        b.suggestions = computeBankSellAdvice(b, null, banks, asOfIso);
       }
-      const lossBanks = banks.filter((b) => {
-        const { remainingStockLossPot, remainingOtherLossPot } = computeRemainingBankLossPots(b);
-        return remainingStockLossPot >= 80 || remainingOtherLossPot >= 80;
-      });
-      const taxBanks = banks.filter((b) => b.taxesPaid >= 50);
-      for (const lb of lossBanks) {
-        const otherTaxBank = taxBanks.find((tb) => tb.entityId !== lb.entityId);
-        if (otherTaxBank) {
-          crossBankHints.push(
-            `Bankübergreifender Verlust: Bei ${lb.name} bestehen realisierte Verluste, während ${otherTaxBank.name} bereits ${Math.round(
-              otherTaxBank.taxesPaid
-            )} € Steuern abgeführt hat — bis 15.12. Verlustbescheinigung bei ${lb.name} beantragen für die Anlage KAP.`
-          );
+      if (!isPastDec15) {
+        const lossBanks = banks.filter((b) => {
+          if (!b.isGermanWithholdingBroker) return false;
+          const { remainingStockLossPot, remainingOtherLossPot } = computeRemainingBankLossPots(b);
+          return remainingStockLossPot >= 80 || remainingOtherLossPot >= 80;
+        });
+        const taxBanks = banks.filter((b) => b.taxesPaid >= 50);
+        for (const lb of lossBanks) {
+          const otherTaxBank = taxBanks.find((tb) => tb.entityId !== lb.entityId);
+          if (otherTaxBank) {
+            crossBankHints.push(
+              `Bankübergreifender Verlust: Bei ${lb.name} bestehen realisierte Verluste, während ${otherTaxBank.name} bereits ${Math.round(
+                otherTaxBank.taxesPaid
+              )} € Steuern abgeführt hat — bis 15.12. Verlustbescheinigung bei ${lb.name} beantragen für die Anlage KAP.`
+            );
+          }
         }
       }
     }

@@ -120,8 +120,17 @@ export function formatAiContextAsMarkdown(
     out.push('## 1. Übersicht & Multi-Perioden-Performance\n');
     const summaryBullets: string[] = [];
     if (!anon) {
+      const nonLiquidBreakdown: string[] = [];
+      if ((o.roboAdvisorAccountsValue ?? 0) > 1) {
+        nonLiquidBreakdown.push(`Robo-Advisor: ${fAmt(o.roboAdvisorAccountsValue, ccy)}`);
+      }
+      if ((o.p2pIlliquidAccountsValue ?? 0) > 1) {
+        nonLiquidBreakdown.push(`P2P/Illiquide: ${fAmt(o.p2pIlliquidAccountsValue, ccy)}`);
+      }
       summaryBullets.push(
-        `- **Gesamtvermögen:** ${fAmt(o.totalValue, ccy)} (Wertpapiere: ${fAmt(o.securitiesValue, ccy)} · Cash: ${fAmt(o.cashValue, ccy)} = ${fPct(o.cashSharePct, false)})`
+        `- **Gesamtvermögen:** ${fAmt(o.totalValue, ccy)} (Wertpapiere: ${fAmt(o.securitiesValue, ccy)} · Liquides Cash: ${fAmt(o.liquidCashValue, ccy)} = ${fPct(o.liquidCashSharePct, false)}${
+          nonLiquidBreakdown.length > 0 ? ` · ${nonLiquidBreakdown.join(' · ')}` : ''
+        } · PP-Konten gesamt: ${fAmt(o.cashValue, ccy)} = ${fPct(o.cashSharePct, false)})`
       );
       summaryBullets.push(
         `- **Investiertes Kapital:** ${fAmt(o.investedCapital, ccy)} · **FIFO-Einstand (offen):** ${fAmt(o.openCostBasisTotal, ccy)}`
@@ -136,7 +145,7 @@ export function formatAiContextAsMarkdown(
         `- **Kumulierte Erträge & Kosten (ALL):** Dividenden ${fAmt(o.dividendsTotalAll, ccy)} · Zinsen ${fAmt(o.interestTotalAll, ccy)} · Steuern ${fAmt(o.taxesTotalAll, ccy)} · Gebühren ${fAmt(o.feesTotalAll, ccy)}`
       );
     } else {
-      summaryBullets.push(`- **Cash-Quote:** ${fPct(o.cashSharePct, false)} · **Wertpapiere:** ${fPct(100 - o.cashSharePct, false)}`);
+      summaryBullets.push(`- **Liquide Cash-Quote:** ${fPct(o.liquidCashSharePct, false)} (PP-Konten inkl. Robo/P2P: ${fPct(o.cashSharePct, false)}) · **Wertpapiere:** ${fPct(100 - o.cashSharePct, false)}`);
       summaryBullets.push(`- **Tagesveränderung:** ${fPct(o.dayChangePct)}`);
     }
     out.push(summaryBullets.join('\n') + '\n');
@@ -177,8 +186,8 @@ export function formatAiContextAsMarkdown(
     out.push(
       mdTable(
         anon
-          ? ['Wertpapier', 'ISIN', 'Gewicht (Depot)', 'Kurs', 'FIFO Ø', 'Buch-G/V %', 'XIRR inkl. Div.', 'XIRR exkl. Div.', 'Heute %']
-          : ['Wertpapier', 'ISIN', 'Marktwert', 'Gewicht', 'Buch-G/V', 'G/V %', 'XIRR inkl. Div.', 'XIRR exkl. Div.', 'Div. Netto', 'Heute %'],
+          ? ['Wertpapier', 'ISIN', 'Gewicht (Gesamt)', 'Kurs', 'FIFO Ø', 'Buch-G/V %', 'XIRR inkl. Div.', 'XIRR exkl. Div.', 'Heute %']
+          : ['Wertpapier', 'ISIN', 'Marktwert', 'Gewicht (Gesamt)', 'Buch-G/V', 'G/V %', 'XIRR inkl. Div.', 'XIRR exkl. Div.', 'Div. Netto', 'Heute %'],
         ctx.holdings.open.map((h) =>
           anon
             ? [
@@ -209,11 +218,16 @@ export function formatAiContextAsMarkdown(
     );
 
     if (!anon && ctx.holdings.cashAccounts.length > 0) {
-      out.push('### Konten / Liquidität\n');
+      out.push('### Konten / Liquidität & Alternativ-Konten\n');
       out.push(
         mdTable(
-          ['Konto', 'Währung', `Saldo (${ccy})`],
-          ctx.holdings.cashAccounts.map((a) => [a.name, a.currency, fAmt(a.balanceInBase, ccy)])
+          ['Konto', 'Typ', 'Währung', `Saldo (${ccy})`],
+          ctx.holdings.cashAccounts.map((a) => [
+            a.name,
+            a.categoryLabel,
+            a.currency,
+            fAmt(a.balanceInBase, ccy),
+          ])
         )
       );
     }
@@ -455,8 +469,8 @@ export function formatAiContextAsMarkdown(
     out.push(
       mdTable(
         anon
-          ? ['Position', 'Gewicht', 'Score', 'Urteil', 'KGV/PEG', 'ROIC/FCF%', 'Upside', 'SMA200/RSI', 'Korrel.', 'Steuer-Hürde', 'Hinweis']
-          : ['Position', 'Gewicht', 'Score', 'Urteil', 'KGV/PEG', 'ROIC/FCF%', 'Upside', 'SMA200/RSI', 'Steuer Vollverkauf', 'Steuer-Hürde', 'Steuerfrei trimmbar'],
+          ? ['Position', 'Gewicht (Gesamt)', 'Score', 'Urteil', 'KGV/PEG', 'ROIC/FCF%', 'Upside', 'SMA200/RSI', 'Korrel.', 'Steuer-Hürde', 'Hinweis']
+          : ['Position', 'Gewicht (Gesamt)', 'Score', 'Urteil', 'KGV/PEG', 'ROIC/FCF%', 'Upside', 'SMA200/RSI', 'Steuer Vollverkauf', 'Steuer-Hürde', 'Steuerfrei trimmbar'],
         pr.holdings.map((h) => {
           const f = h.fundamentals;
           const t = h.technicals;

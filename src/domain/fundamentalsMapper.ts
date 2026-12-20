@@ -271,6 +271,22 @@ export function mapTradingViewRow(
       ? Number((enterpriseValueCurrent / revenueForecastNextFy).toFixed(2))
       : null;
 
+  const roePct = numOrNull(d[13]);
+  const rawRoicPct = numOrNull(d[14]);
+  const grossMarginPct = numOrNull(d[15]);
+  const operatingMarginPct = numOrNull(d[16]);
+  const netMarginPct = numOrNull(d[17]);
+  // Cross-field sanity guard: TradingView occasionally emits a corrupted negative ROIC
+  // (e.g. -25% for Novo Nordisk ADRs) despite strongly positive margins and ROE.
+  const roicPct =
+    rawRoicPct != null &&
+    rawRoicPct < 0 &&
+    (operatingMarginPct ?? 0) > 10 &&
+    (netMarginPct ?? 0) > 5 &&
+    (roePct ?? 0) > 10
+      ? null
+      : rawRoicPct;
+
   return {
     key,
     symbol: strOrNull(d[0]) || key,
@@ -295,11 +311,11 @@ export function mapTradingViewRow(
     rndToRevenuePct,
     evToEbitda: numOrNull(d[12]),
     fcfYieldPct,
-    roePct: numOrNull(d[13]),
-    roicPct: numOrNull(d[14]),
-    grossMarginPct: numOrNull(d[15]),
-    operatingMarginPct: numOrNull(d[16]),
-    netMarginPct: numOrNull(d[17]),
+    roePct,
+    roicPct,
+    grossMarginPct,
+    operatingMarginPct,
+    netMarginPct,
     freeCashFlow,
     fcfMarginPct: numOrNull(d[19]),
     revenueGrowthYoYPct: numOrNull(d[20]),
